@@ -70,7 +70,8 @@ class AuraChat:
         self.tokenizer = BPETokenizer.load(tokenizer_path or root / "checkpoints" / "tokenizer.json")
         self.model: AuraLM | None = None
         if checkpoint:
-            self.model, self._step, _ = AuraLM.from_checkpoint(checkpoint, map_location=self.device)
+            self.model, self._step, self._ckpt_meta = AuraLM.from_checkpoint(
+                checkpoint, map_location=self.device)
             self.model.to(self.device).eval()
         self.kb: KnowledgeBase | None = None
         kb_path = kb_path or KnowledgeBase.default_path()
@@ -186,6 +187,44 @@ class AuraChat:
             return a
         return None
 
+    def _is_sft(self) -> bool:
+        meta = getattr(self, "_ckpt_meta", None) or {}
+        return meta.get("type") == "sft"
+
+    def _sft_generate(self, user: str, kb_ctx: str, max_new_tokens: int, temperature: float) -> str:
+        """Диалоговая генерация: модель после SFT знает формат <|user|>/<|assistant|>."""
+        prompt = self.session.render(self.persona, user, kb_ctx)
+        ids = self.tokenizer.encode(prompt, allow_special=True)
+        max_ctx = self.model.cfg.max_seq_len - 256
+        ids = ids[-max_ctx:]
+        with torch.no_grad():
+            out = self.model.generate(  # возвращает ТОЛЬКО новые токены
+                torch.tensor([ids], dtype=torch.long, device=self.device),
+                max_new_tokens=max_new_tokens, temperature=temperature, top_k=40,
+                top_p=0.9, repetition_penalty=1.1,
+                stop_ids={self.tokenizer.special_ids["<|eos|>"]},
+            )
+        text = self.tokenizer.decode(out[0].tolist()).strip()
+        text = re.split(r"<\|(?:user|system|bos|eos)\|>", text)[0].strip()
+        return text or "(модель не ответила)"
+
+    def _pretrain_generate(self, user: str, max_new_tokens: int, temperature: float) -> str:
+        """Генерация претрейн-моделью: простой текстовый промпт, продолжение — ответ."""
+        assert self.model is not None
+        cons = re.search(r"(?:продолжи|допиши|продолжение)\s*[:\-]?\s*(.+)$", user, re.I | re.S)
+        prompt = cons.group(1).strip() if cons else user.strip()
+        ids = self.tokenizer.encode(prompt, allow_special=False)
+        max_ctx = self.model.cfg.max_seq_len - 256
+        ids = ids[-max_ctx:]
+        input_ids = torch.tensor([ids], dtype=torch.long, device=self.device)
+        out = self.model.generate(
+            input_ids, max_new_tokens=max_new_tokens, temperature=temperature, top_k=50,
+            top_p=0.92, repetition_penalty=1.15,
+            stop_ids={self.tokenizer.special_ids["<|eos|>"]},
+        )
+        text = self.tokenizer.decode(out[0].tolist()).strip()
+        return text or "(модель не продолжила текст)"
+
     def _backend_answer(self, user: str, kb_ctx: str, max_new_tokens: int,
                         temperature: float) -> str:
         """Гибридный режим: знания Aura + локальная LLM через Ollama."""
@@ -224,17 +263,28 @@ class AuraChat:
             self.session.add("user", user)
             self.session.add("assistant", text)
             return text
-        # 3) своя обученная модель
+        # 3) своя обученная модель: отвечаем ею только на «творческие»/свободные запросы,
+        #    когда база знаний не даёт точного ответа (модель претрейн — стиль она знает лучше)
         if self.model is None:
             return self._kb_answer(user)
-        prompt = self.session.render(self.persona, user, kb_ctx)
-        text = self.generate(prompt, max_new_tokens=max_new_tokens, temperature=temperature)
-        text = re.split(r"<\|(?:user|system|bos)\|>", text)[0].strip()
-        if kb_ctx and len(text) < 20:
-            text = kb_ctx[:1500]
+        if kb_ctx and self._kb_is_confident(user):
+            return self._kb_answer(user)
+        text = (self._sft_generate(user, kb_ctx, max_new_tokens, temperature)
+                if self._is_sft() else
+                self._pretrain_generate(user, max_new_tokens, temperature))
         self.session.add("user", user)
         self.session.add("assistant", text)
         return text
+
+    def _kb_is_confident(self, user: str) -> bool:
+        """Есть ли в базе знаний действительно релевантный ответ (порог по BM25)."""
+        if self.kb is None:
+            return False
+        try:
+            hits = self.kb.search(user, top_k=2)
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(hits) and hits[0][1] >= 4.0
 
     def _kb_answer(self, user: str) -> str:
         """Ответ без LLM: самые релевантные фрагменты, очищенные и с источниками."""

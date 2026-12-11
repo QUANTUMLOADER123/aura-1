@@ -327,4 +327,4 @@ class AuraLM(nn.Module):
         if load_optimizer and "optimizer" in ck:
             opt = torch.optim.AdamW(model.parameters(), lr=3e-4)
             opt.load_state_dict(ck["optimizer"])
-        return model, ck.get("step", 0), opt
+        return model, ck.get("step", 0), (opt if opt is not None else ck.get("extra", {}))

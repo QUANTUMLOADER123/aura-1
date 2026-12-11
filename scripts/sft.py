@@ -82,6 +82,13 @@ class SFTDataset:
         if not self.samples:
             raise SystemExit("нет данных для SFT — нужен JSONL с messages[]")
 
+    def split_off_val(self, n: int) -> "SFTDataset":
+        """Отрезает n примеров в валидационную выборку."""
+        val = SFTDataset.__new__(SFTDataset)
+        val.samples = self.samples[:n]
+        self.samples = self.samples[n:]
+        return val
+
     def batch(self, batch_size: int, pad_id: int) -> tuple[torch.Tensor, torch.Tensor]:
         batch = random.sample(self.samples, min(batch_size, len(self.samples)))
         maxlen = max(len(x[0]) for x in batch)
@@ -107,6 +114,7 @@ def main() -> int:
     ap.add_argument("--log-every", type=int, default=10)
     ap.add_argument("--grad-accum", type=int, default=4)
     ap.add_argument("--epochs-steps", type=int, default=None)
+    ap.add_argument("--val-frac", type=float, default=0.1, help="доля валидации")
     args = ap.parse_args()
 
     ck = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
@@ -120,12 +128,39 @@ def main() -> int:
     model.train()
     model.grad_ckpt = False
 
-    ds = SFTDataset(args.data, tok, args.seq_len)
+    seq_len = min(args.seq_len, cfg.max_seq_len)
+    if seq_len != args.seq_len:
+        print(f"[sft] seq-len урезан до max_seq_len модели: {seq_len}")
+    ds = SFTDataset(args.data, tok, seq_len)
+    n_val = max(16, int(len(ds.samples) * args.val_frac))
+    val = ds.split_off_val(n_val) if args.val_frac > 0 else None
+    if val is not None:
+        print(f"[sft] train {len(ds.samples)} / val {len(val.samples)}")
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.95), weight_decay=0.01)
     scaler = torch.amp.GradScaler("cuda", enabled=scaler_need)
     pad_id = tok.special_ids["<|eos|>"]
 
+    def ce_step(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        """Правильный каузальный лосс: logits[:, :-1] против labels[:, 1:]."""
+        logits, _ = model(x)
+        return F.cross_entropy(logits[:, :-1].reshape(-1, logits.size(-1)),
+                               y[:, 1:].reshape(-1), ignore_index=-1)
+
+    @torch.no_grad()
+    def evaluate() -> float:
+        if val is None:
+            return float("nan")
+        model.eval()
+        losses = []
+        for _ in range(min(8, len(val.samples))):
+            x, y = val.batch(args.batch, pad_id)
+            x, y = x.to(device), y.to(device)
+            losses.append(ce_step(x, y).item())
+        model.train()
+        return sum(losses) / len(losses)
+
     t0 = time.time()
+    best_val = float("inf")
     for step in range(1, args.steps + 1):
         lr = lr_at(step, args.warmup, args.steps, args.lr, args.lr * 0.1)
         for g in opt.param_groups:
@@ -136,9 +171,7 @@ def main() -> int:
             x, y = ds.batch(args.batch, pad_id)
             x, y = x.to(device), y.to(device)
             with torch.autocast(device_type=device.type, dtype=ac_dtype, enabled=device.type == "cuda"):
-                logits, _ = model(x)
-                loss = F.cross_entropy(logits.reshape(-1, logits.size(-1)), y.reshape(-1), ignore_index=-1)
-                loss = loss / args.grad_accum
+                loss = ce_step(x, y) / args.grad_accum
             if scaler_need:
                 scaler.scale(loss).backward()
             else:
@@ -153,14 +186,23 @@ def main() -> int:
         else:
             opt.step()
         if step % args.log_every == 0:
-            print(f"sft step {step}/{args.steps} | loss {sum(losses) / len(losses):.4f} | "
-                  f"lr {lr:.2e} | {time.time() - t0:.0f}s", flush=True)
+            v = evaluate()
+            msg = (f"sft step {step}/{args.steps} | loss {sum(losses) / len(losses):.4f} | "
+                   f"lr {lr:.2e} | {time.time() - t0:.0f}s")
+            if v == v:  # not NaN
+                msg += f" | val {v:.4f}"
+                if v < best_val:
+                    best_val = v
+                    model.save(args.out, step=step, extra={"type": "sft", "base": args.checkpoint})
+                    msg += " *"
+            print(msg, flush=True)
 
     model.save(args.out, step=args.steps, extra={"type": "sft", "base": args.checkpoint})
     print(f"[sft] сохранено: {args.out}")
     print("Проверка ответа:")
     model.eval()
-    ids = tok.encode(f"<|system|>{PERSONA}\n<|user|>Что такое дизайн-система?\n<|assistant|>", allow_special=True)[-cfg.max_seq_len:]
+    ids = tok.encode(f"<|system|>{PERSONA}\n<|user|>Что такое дизайн-система?\n<|assistant|>",
+                     allow_special=True)[-cfg.max_seq_len:]
     with torch.no_grad():
         out = model.generate(torch.tensor([ids], device=device), max_new_tokens=80, temperature=0.7,
                              stop_ids={tok.special_ids["<|eos|>"]})

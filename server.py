@@ -132,7 +132,11 @@ class Handler(BaseHTTPRequestHandler):
 
 def build_engine(checkpoint: str | None):
     from aura.chat import AuraChat
-    ck = checkpoint or str(ROOT / "checkpoints" / "aura_final.pt")
+    ck = checkpoint or os.environ.get("AURA_CHECKPOINT") or str(ROOT / "checkpoints" / "aura_final.pt")
+    if not Path(ck).exists():
+        sft = ROOT / "checkpoints" / "aura_sft.pt"
+        if sft.exists():
+            ck = str(sft)
     ck = ck if Path(ck).exists() else None
     if ck is None:
         print("[server] чекпоинт модели не найден — режим базы знаний")
