@@ -17,6 +17,7 @@ import torch
 
 from .backend import BackendError, OllamaBackend, OpenAICompatBackend
 from .code_master import try_answer as code_answer
+from .refactor import refactor_code
 from .model import AuraLM
 from .rag import KnowledgeBase
 from .tokenizer import BPETokenizer
@@ -168,6 +169,15 @@ class AuraChat:
 
     def _local_answer(self, user: str, use_kb: bool) -> str | None:
         """Вычисления и шаблоны кода: точные ответы без LLM."""
+        # код в сообщении → статический анализ/рефакторинг
+        m = re.search(r"```(\w*)\n([\s\S]+?)```", user)
+        if m and re.search(r"(проверь|ошибк|баг|улучши|рефактор|review|разбери|что не так|"
+                           r"почему не работает|исправ)", user.lower()):
+            lang = m.group(1) or "python"
+            fname = {"python": "code.py", "py": "code.py", "javascript": "code.js",
+                     "js": "code.js", "typescript": "code.ts", "ts": "code.ts"}.get(lang, "code.py")
+            report = refactor_code(m.group(2), fname, write=False)
+            return f"Разобрал твой код ({lang}):\n\n" + report
         a = maybe_run_tools(user)
         if a is not None:
             return a
