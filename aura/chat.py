@@ -17,6 +17,7 @@ import torch
 from .model import AuraLM
 from .rag import KnowledgeBase
 from .tokenizer import BPETokenizer
+from .tools import maybe_run_tools
 
 SYSTEM_PERSONA = """Ты Aura — умный русскоязычный ассистент, эксперт по дизайну, разработке и обучению.
 Отвечай по делу, структурированно, без воды. Используй факты из базы знаний, если они есть.
@@ -109,6 +110,12 @@ class AuraChat:
     # ------------------------------------------------------------ основной ответ
     def answer(self, user: str, use_kb: bool = True, max_new_tokens: int = 400,
                temperature: float = 0.7) -> str:
+        # вычислимые запросы (контраст, палитра, шкалы) — считаем, а не ищем
+        tool_answer = maybe_run_tools(user)
+        if tool_answer is not None:
+            self.session.add("user", user)
+            self.session.add("assistant", tool_answer)
+            return tool_answer
         kb_ctx = self.retrieve(user) if use_kb else ""
         if self.model is None:
             # режим «только база знаний»: аккуратная выдача с источниками
