@@ -148,7 +148,8 @@ class AuraChat:
             body = re.sub(r"^#+\s*", "", ch.text, flags=re.M).strip()
             # убираем служебную строку «Категория: ...» и дублирующий заголовок
             body = re.sub(r"^Категория:[^\n]*\n+", "", body)
-            body = re.sub(r"^" + re.escape(title) + r"\s*\n+", "", body)
+            for _ in range(2):
+                body = re.sub(r"^\s*" + re.escape(title) + r"\s*\n+", "", body)
             if title in seen_titles:
                 continue
             seen_titles.add(title)
