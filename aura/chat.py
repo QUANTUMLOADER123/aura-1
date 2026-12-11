@@ -16,6 +16,7 @@ from pathlib import Path
 import torch
 
 from .backend import BackendError, OllamaBackend, OpenAICompatBackend
+from .code_master import small_talk
 from .code_master import try_answer as code_answer
 from .refactor import refactor_code
 from .model import AuraLM
@@ -179,6 +180,9 @@ class AuraChat:
                      "js": "code.js", "typescript": "code.ts", "ts": "code.ts"}.get(lang, "code.py")
             report = refactor_code(m.group(2), fname, write=False)
             return f"Разобрал твой код ({lang}):\n\n" + report
+        a = small_talk(user)
+        if a is not None:
+            return a
         a = maybe_run_tools(user)
         if a is not None:
             return a
