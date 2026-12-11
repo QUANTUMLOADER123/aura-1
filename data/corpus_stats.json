@@ -1,0 +1,14 @@
+{
+  "literature": 1105,
+  "study_prompts": 46,
+  "prompts_en": 12018,
+  "prompts_zh": 5076,
+  "corpus": {
+    "docs": 16167,
+    "chars": 80242699,
+    "approx_tokens": 25075843,
+    "share_cyrillic": 0.637,
+    "share_latin": 0.323,
+    "share_cjk": 0.04
+  }
+}

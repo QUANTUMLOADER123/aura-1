@@ -1,0 +1,9 @@
+# Ядро обучения и инференса (для ПК: CPU или CUDA 11.8+)
+# Установка: pip install -r requirements.txt
+# Для CUDA быстрее: pip install torch --index-url https://download.pytorch.org/whl/cu121
+torch>=2.1
+numpy>=1.24
+
+# --- опционально: RAG на dense-эмбеддингах (python build_index.py --dense) ---
+# sentence-transformers>=2.2
+# faiss-cpu>=1.7 ; sys_platform != "win32"

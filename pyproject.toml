@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aura-lm"
+version = "1.0.0"
+description = "Aura — компактная языковая модель с нуля, обучаемая на ПК (32 ГБ RAM / 6 ГБ VRAM)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.1", "numpy>=1.24"]
+
+[project.optional-dependencies]
+dense = ["sentence-transformers>=2.2", "faiss-cpu>=1.7"]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["aura"]
