@@ -48,6 +48,15 @@ python server.py                      # http://localhost:8000
 
 ### 2. Обучение с нуля (по-настоящему)
 
+Одной командой (сама определит железо и подберёт конфиг):
+
+```bash
+python scripts/auto_train.py          # == скачать данные → токенизатор → шарды → обучение
+python scripts/auto_train.py --plan   # только показать план под твоё железо
+```
+
+Или вручную, по шагам:
+
 ```bash
 python scripts/download_data.py       # ~90 МБ публичных текстов (классика + промпты + методологии)
 python scripts/prepare_corpus.py      # чистка + статистика корпуса
@@ -58,6 +67,24 @@ python scripts/train.py --config configs/aura-36m.json --preset 6gb
 
 Всё возобновляемо: `--resume checkpoints/aura_005000.pt`.
 Мониторинг: loss, perplexity, скорость токенов/с, время.
+
+### 3. SFT — научить модели диалоговому стилю
+
+```bash
+python data/make_sft_data.py                                     # собрать диалоги из базы знаний
+python scripts/sft.py --checkpoint checkpoints/aura_final.pt --data data/sft.jsonl
+python server.py                                                 # чат уже на SFT-модели
+```
+
+### Инструменты ассистента (не галлюцинации, а расчёты)
+
+Aura умеет **считать**, а не выдумывать:
+
+- `Проверь контраст #767676 на #ffffff` → точный коэффициент WCAG, вердикт AA/AAA;
+- `Сделай палитру для #6c8cff` → шкала 50–900 + нейтрали + цвет текста на primary;
+- `Покажи типографическую шкалу` → модульная шкала в px.
+
+Это реальный код (`aura/tools.py`), проверено тестами.
 
 ### 3. Как расширять знания
 
