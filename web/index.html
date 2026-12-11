@@ -241,7 +241,9 @@ async function ask(text) {
     const data = await r.json();
     if (data.error) { bub.innerHTML = '<p style="color:#ff8a8a">' + esc(data.error) + '</p>'; }
     else {
-      const modeName = data.mode === 'neural' ? 'модель Aura' : 'база знаний';
+      const modeName = data.mode === 'hybrid'
+          ? 'Aura + локальная LLM'
+          : (data.mode === 'neural' ? 'модель Aura' : 'Aura база знаний');
       bub.innerHTML = renderMD(data.answer);
       if (data.sources && data.sources.length) {
         const s = el('div', 'sources');
@@ -276,9 +278,11 @@ document.getElementById('newchat').addEventListener('click', async () => {
 fetch('/api/health').then(r => r.json()).then(d => {
   const dot = document.getElementById('dot');
   const st = document.getElementById('status-text');
-  if (d.model) { st.textContent = 'LLM + база знаний'; }
+  if (d.backend) { st.textContent = 'гибрид · ' + d.backend; }
+  else if (d.model) { st.textContent = 'Aura LLM + знания'; }
   else { dot.classList.add('off'); st.textContent = 'база знаний (' + d.kb_chunks + ' фрагм.)'; }
-  if (d.model) hint.textContent = 'Aura · обученная модель + ' + d.kb_chunks + ' фрагментов знаний · полностью локально';
+  if (d.backend) hint.textContent = 'Aura: знания + инструменты + ' + d.backend + ' · всё локально';
+  else if (d.model) hint.textContent = 'Aura · обученная модель + ' + d.kb_chunks + ' фрагментов знаний · локально';
 }).catch(() => {});
 </script>
 </body>

@@ -22,6 +22,7 @@ import torch.nn as nn
 
 from .data import TokenDataset
 from .model import AuraConfig, AuraLM
+from .optim import build_optimizer as build_optimizer_v2
 
 
 def get_device() -> torch.device:
@@ -79,22 +80,14 @@ class TrainCfg:
     keep_last: int = 3
     resume: str | None = None
     seed: int = 1337
+    optimizer: str = "adamw8bit"  # adamw8bit | adamw
+    use_compile: bool = False     # torch.compile (CUDA)
 
 
 def build_optimizer(model: nn.Module, cfg: TrainCfg) -> torch.optim.Optimizer:
-    decay, no_decay = [], []
-    for n, p in model.named_parameters():
-        if not p.requires_grad:
-            continue
-        if p.dim() >= 2:
-            decay.append(p)
-        else:
-            no_decay.append(p)
-    return torch.optim.AdamW(
-        [{"params": decay, "weight_decay": cfg.weight_decay},
-         {"params": no_decay, "weight_decay": 0.0}],
-        lr=cfg.lr, betas=(cfg.beta1, cfg.beta2), eps=1e-8,
-    )
+    """AdamW или AdamW8bit (экономия 4x памяти на состояниях)."""
+    return build_optimizer_v2(model, lr=cfg.lr, weight_decay=cfg.weight_decay,
+                              betas=(cfg.beta1, cfg.beta2), kind=cfg.optimizer)
 
 
 def evaluate(model: AuraLM, dataset: TokenDataset, device: torch.device, dtype: torch.dtype,
@@ -127,6 +120,8 @@ def train(cfg: TrainCfg) -> AuraLM:
     model = AuraLM(cfg.model).to(device)
     model.train()
     model.grad_ckpt = cfg.grad_ckpt and device.type == "cuda"
+    if getattr(cfg, "use_compile", False):
+        model.maybe_compile(True)
     n_params = model.num_params()
     print(f"[train] параметров: {n_params / 1e6:.1f}M (non-emb: {model.num_params(True) / 1e6:.1f}M)")
 

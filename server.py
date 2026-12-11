@@ -35,11 +35,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             path = "/index.html"
         if path == "/api/health":
+            eng = self.chat_engine
             self._json({
                 "ok": True,
-                "model": self.chat_engine.model is not None if self.chat_engine else False,
-                "kb": self.chat_engine.kb is not None if self.chat_engine else False,
-                "kb_chunks": len(self.chat_engine.kb.chunks) if self.chat_engine and self.chat_engine.kb else 0,
+                "model": bool(eng and (eng.model is not None or eng.backend is not None)),
+                "backend": eng.backend_name if eng else None,
+                "kb": bool(eng and eng.kb is not None),
+                "kb_chunks": len(eng.kb.chunks) if eng and eng.kb else 0,
             })
             return
         fp = (STATIC / path.lstrip("/")).resolve()
@@ -103,8 +105,16 @@ class Handler(BaseHTTPRequestHandler):
             "answer": answer,
             "sources": sources,
             "ms": int((time.time() - t0) * 1000),
-            "mode": "neural" if self.chat_engine.model is not None else "knowledge",
+            "mode": self._mode(),
         })
+
+    def _mode(self) -> str:
+        eng = self.chat_engine
+        if eng is None:
+            return "none"
+        if eng.backend is not None:
+            return "hybrid"
+        return "neural" if eng.model is not None else "knowledge"
 
     def _json(self, obj: dict, code: int = 200) -> None:
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")

@@ -8,20 +8,29 @@
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import torch
 
+from .backend import BackendError, OllamaBackend, OpenAICompatBackend
+from .code_master import try_answer as code_answer
 from .model import AuraLM
 from .rag import KnowledgeBase
 from .tokenizer import BPETokenizer
 from .tools import maybe_run_tools
 
-SYSTEM_PERSONA = """Ты Aura — умный русскоязычный ассистент, эксперт по дизайну, разработке и обучению.
-Отвечай по делу, структурированно, без воды. Используй факты из базы знаний, если они есть.
-Если чего-то не знаешь — честно скажи. Пиши на языке пользователя."""
+SYSTEM_PERSONA = """Ты Aura — умный русскоязычный ассистент: программист (Python, JS/TS, SQL),
+эксперт по дизайну, разработке и обучению, хорошо считаешь.
+Отвечай по делу, структурированно, без воды. Код — в блоках ``` с языком и краткими пояснениями.
+Используй факты из базы знаний, если они есть. Если чего-то не знаешь — честно скажи.
+Пиши на языке пользователя."""
+
+CODER_PERSONA = """Ты Aura — senior-разработчик и наставник. Пиши корректный, читаемый код с обработкой
+краевых случаев, тестами и разбором сложности. Объясняй решения по шагам. Математику решай пошагово,
+проверяй результат. Отвечай на языке пользователя, без воды."""
 
 
 @dataclass
@@ -71,6 +80,39 @@ class AuraChat:
                 print(f"[chat] не удалось загрузить индекс базы знаний: {e}")
         self.session = ChatSession()
         self.persona = SYSTEM_PERSONA
+        # гибридный режим: локальная LLM через Ollama (Qwen2.5-Coder-7B и др.)
+        self.backend = None
+        self.backend_name = None
+        self._init_backend(root)
+
+    def _init_backend(self, root: Path) -> None:
+        mode = os.environ.get("AURA_BACKEND", "auto").lower()
+        if mode in ("off", "none", "local"):
+            return
+        ollama_model = os.environ.get("AURA_OLLAMA_MODEL", "qwen2.5-coder:7b")
+        host = os.environ.get("AURA_OLLAMA_HOST", "http://127.0.0.1:11434")
+        if mode in ("auto", "ollama"):
+            ob = OllamaBackend(model=ollama_model, host=host)
+            if ob.available() and ob.has_model():
+                self.backend, self.backend_name = ob, f"ollama:{ollama_model}"
+                print(f"[chat] гибрид: {self.backend_name}")
+                return
+            if mode == "ollama":
+                print("[chat] Ollama недоступен или модель не скачана "
+                      f"(ollama pull {ollama_model}) — остаюсь на встроенном движке")
+        if mode in ("auto", "openai"):
+            oa = OpenAICompatBackend(model=os.environ.get("AURA_OPENAI_MODEL", "local"),
+                                     host=os.environ.get("AURA_OPENAI_HOST", "http://127.0.0.1:1234"),
+                                     api_key=os.environ.get("AURA_OPENAI_KEY", ""),
+                                     timeout=240)
+            try:
+                # лёгкая проба: пустой список моделей
+                import urllib.request
+                urllib.request.urlopen(oa.host + "/v1/models", timeout=2)
+                self.backend, self.backend_name = oa, f"openai:{oa.model}"
+                print(f"[chat] гибрид: {self.backend_name}")
+            except Exception:  # noqa: BLE001
+                pass
 
     @staticmethod
     def _auto_device() -> torch.device:
@@ -107,22 +149,76 @@ class AuraChat:
         )
         return self.tokenizer.decode(out[0].tolist()).strip()
 
+    # ------------------------------------------------------------ маршрутизация
+    def _is_code_request(self, text: str) -> bool:
+        low = text.lower()
+        code_words = ["код", "функци", "напиши", "реализуй", "программ", "скрипт", "класс",
+                      "python", "javascript", "js", "typescript", "sql", "react", "алгоритм",
+                      "ошибк", "traceback", "debug", "тест", "api", "рефактор"]
+        return any(w in low for w in code_words)
+
+    def _is_math_request(self, text: str) -> bool:
+        low = text.lower()
+        has_number = bool(re.search(r"\d", text))
+        math_words = ["сколько", "посчитай", "вычисли", "процент", "уравнени", "корень",
+                      "факториал", "степени", "дроб", "площад", "объём", "объем",
+                      "вероятност", "нок", "нод", "сумм", "произведен", "раздел", "минус",
+                      "плюс", "умнож", "делени"]
+        return has_number and any(w in low for w in math_words)
+
+    def _local_answer(self, user: str, use_kb: bool) -> str | None:
+        """Вычисления и шаблоны кода: точные ответы без LLM."""
+        a = maybe_run_tools(user)
+        if a is not None:
+            return a
+        a = code_answer(user)
+        if a is not None:
+            return a
+        return None
+
+    def _backend_answer(self, user: str, kb_ctx: str, max_new_tokens: int,
+                        temperature: float) -> str:
+        """Гибридный режим: знания Aura + локальная LLM через Ollama."""
+        persona = CODER_PERSONA if self._is_code_request(user) or self._is_math_request(user) else self.persona
+        sys_txt = persona
+        if kb_ctx:
+            sys_txt += "\n\nФакты из базы знаний Aura (используй, если релевантно):\n" + kb_ctx
+        messages: list[dict] = [{"role": "system", "content": sys_txt}]
+        for m in self.session.history[-12:]:
+            messages.append({"role": m.role, "content": m.content})
+        messages.append({"role": "user", "content": user})
+        try:
+            return self.backend.chat(messages, temperature=temperature,
+                                     max_tokens=max(max_new_tokens, 1024))
+        except BackendError as e:
+            print(f"[chat] backend error: {e}")
+            # деградация: встроенная модель/база знаний
+            if self.model is not None:
+                prompt = self.session.render(persona, user, kb_ctx)
+                return self.generate(prompt, max_new_tokens=max_new_tokens, temperature=temperature)
+            return self._kb_answer(user)
+
     # ------------------------------------------------------------ основной ответ
     def answer(self, user: str, use_kb: bool = True, max_new_tokens: int = 400,
                temperature: float = 0.7) -> str:
-        # вычислимые запросы (контраст, палитра, шкалы) — считаем, а не ищем
-        tool_answer = maybe_run_tools(user)
-        if tool_answer is not None:
+        # 1) вычислимые запросы (контраст, палитра, математика, код-шаблоны) — точно
+        local = self._local_answer(user, use_kb)
+        if local is not None:
             self.session.add("user", user)
-            self.session.add("assistant", tool_answer)
-            return tool_answer
-        kb_ctx = self.retrieve(user) if use_kb else ""
+            self.session.add("assistant", local)
+            return local
+        kb_ctx = self.retrieve(user, top_k=3) if use_kb else ""
+        # 2) гибридный режим: локальная LLM побольше
+        if self.backend is not None:
+            text = self._backend_answer(user, kb_ctx, max_new_tokens, temperature)
+            self.session.add("user", user)
+            self.session.add("assistant", text)
+            return text
+        # 3) своя обученная модель
         if self.model is None:
-            # режим «только база знаний»: аккуратная выдача с источниками
             return self._kb_answer(user)
         prompt = self.session.render(self.persona, user, kb_ctx)
         text = self.generate(prompt, max_new_tokens=max_new_tokens, temperature=temperature)
-        # обрезка на случай утечки кадра диалога
         text = re.split(r"<\|(?:user|system|bos)\|>", text)[0].strip()
         if kb_ctx and len(text) < 20:
             text = kb_ctx[:1500]

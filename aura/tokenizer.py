@@ -19,7 +19,8 @@ from pathlib import Path
 SPECIAL_TOKENS = ["<|unk|>", "<|bos|>", "<|eos|>", "<|user|>", "<|assistant|>", "<|system|>"]
 
 PATTERN_V1 = re.compile(
-    r"""'s|'t|'re|'ve|'m|'ll|'d| ?[^\W\d_]+| ?\d{1,3}| ?[^\s\w]+|\s+(?!\S)|\s+""",
+    # спецтокены диалога не разрезаются; код (```), числа, слова, пунктуация
+    r"""<\|[a-z]+\|>|'s|'t|'re|'ve|'m|'ll|'d|```| ?[^\W\d_]+| ?\d{1,3}| ?[^\s\w]+|\s+(?!\S)|\s+""",
     re.UNICODE,
 )
 
