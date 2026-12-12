@@ -187,3 +187,29 @@ def test_reasoning_review_syntax_error():
     from aura.reasoning import review_code
     out = review_code("def f(:\n  pass\n")
     assert "Синтаксическая ошибка" in out
+
+
+def test_reasoning_sequence_ops():
+    """Поток операций: порядок глаголов в тексте = порядок вычислений."""
+    from aura.reasoning import try_reason
+    # сначала потратил, потом заработал — порядок важен
+    out = try_reason("Было 100 рублей, потратил 35, потом заработал 50. Сколько стало?")
+    assert out is not None and "115" in out
+    # удвоение
+    out2 = try_reason("Было 12 литров, вылили 5, добавили 3, удвоили. Сколько стало?")
+    assert out2 is not None and "20" in out2
+
+
+def test_reasoning_no_false_positive():
+    """На обычных вопросах решатель задач не должен срабатывать."""
+    from aura.reasoning import try_reason
+    for q in ["Как устроен event sourcing?", "Что такое Docker?", "Напиши функцию"]:
+        assert try_reason(q) is None
+
+
+def test_reasoning_ast_metrics():
+    """AST-метрики: функции без docstring и с многими параметрами."""
+    from aura.reasoning import review_code
+    code = "def f(a, b, c, d, e, f2, g, h):\n    return a\n"
+    out = review_code(code)
+    assert "параметров" in out and "docstring" in out
