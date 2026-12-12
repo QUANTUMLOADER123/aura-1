@@ -121,11 +121,26 @@ def run_python(code: str, timeout: float = 5.0, max_output: int = 20000) -> Exec
     buf_out, buf_err = io.StringIO(), io.StringIO()
     result_repr = ""
 
-    def _alarm(signum, frame):  # noqa: ARG001
-        raise _Timeout()
+    import threading
 
-    old_handler = signal.signal(signal.SIGALRM, _alarm)
-    signal.setitimer(signal.ITIMER_REAL, timeout)
+    in_main = threading.current_thread() is threading.main_thread()
+    old_handler = None
+    if in_main:
+        def _alarm(signum, frame):  # noqa: ARG001
+            raise _Timeout()
+
+        old_handler = signal.signal(signal.SIGALRM, _alarm)
+        signal.setitimer(signal.ITIMER_REAL, timeout)
+    else:
+        # в рабочем потоке signal недоступен: ставим "sys.settrace" с проверкой времени
+        deadline = time.perf_counter() + timeout
+
+        def _trace(frame, event, arg):  # noqa: ARG001
+            if time.perf_counter() > deadline:
+                raise _Timeout()
+            return _trace
+
+        sys.settrace(_trace)
     try:
         with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
             compiled = compile(tree, "<aura>", "exec")
@@ -144,8 +159,11 @@ def run_python(code: str, timeout: float = 5.0, max_output: int = 20000) -> Exec
                                stderr=buf_err.getvalue()[:max_output],
                                error="\n".join(lines)[-1800:])
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, old_handler)
+        if in_main:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old_handler)
+        else:
+            sys.settrace(None)
 
     dt = (time.perf_counter() - t0) * 1000
     return ExecutionResult(True, stdout=buf_out.getvalue()[:max_output],

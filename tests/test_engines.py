@@ -236,3 +236,15 @@ def test_execute_reports_errors():
     from aura.execute import run_python
     r = run_python("print(1/0)")
     assert not r.ok and "ZeroDivisionError" in r.error
+
+
+def test_execute_in_thread():
+    """Песочница работает в рабочем потоке (как на HTTP-сервере)."""
+    import threading
+    from aura.execute import run_python
+    res = {}
+    def worker():
+        res["ok"] = run_python("print(2 + 2)").ok
+        res["timeout"] = not run_python("while True:\n    pass", timeout=1).ok
+    th = threading.Thread(target=worker); th.start(); th.join()
+    assert res == {"ok": True, "timeout": True}
