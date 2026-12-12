@@ -161,6 +161,7 @@ def main() -> int:
 
     t0 = time.time()
     best_val = float("inf")
+    bad_evals = 0
     for step in range(1, args.steps + 1):
         lr = lr_at(step, args.warmup, args.steps, args.lr, args.lr * 0.1)
         for g in opt.param_groups:
@@ -187,6 +188,13 @@ def main() -> int:
             opt.step()
         if step % args.log_every == 0:
             v = evaluate()
+            if v < best_val - 1e-4:
+                bad_evals = 0
+            else:
+                bad_evals += 1
+            if bad_evals >= 6:
+                print(f"[sft] early stop: val не улучшается 6 оценок (best {best_val:.4f})", flush=True)
+                break
             msg = (f"sft step {step}/{args.steps} | loss {sum(losses) / len(losses):.4f} | "
                    f"lr {lr:.2e} | {time.time() - t0:.0f}s")
             if v == v:  # not NaN
@@ -197,7 +205,13 @@ def main() -> int:
                     msg += " *"
             print(msg, flush=True)
 
-    model.save(args.out, step=args.steps, extra={"type": "sft", "base": args.checkpoint})
+    # финальное сохранение — только если не хуже лучшего (иначе оставляем best)
+    final_val = evaluate()
+    if final_val <= best_val:
+        model.save(args.out, step=args.steps, extra={"type": "sft", "base": args.checkpoint})
+        print(f"[sft] финальная модель сохранена (val {final_val:.4f})")
+    else:
+        print(f"[sft] оставлен лучший чекпоинт (val {best_val:.4f} < final {final_val:.4f})")
     print(f"[sft] сохранено: {args.out}")
     print("Проверка ответа:")
     model.eval()

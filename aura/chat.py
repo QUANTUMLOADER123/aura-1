@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import ast
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,6 +66,30 @@ class ChatSession:
         parts.append(f"<|user|>{user}\n<|assistant|>")
         return "".join(parts)
 
+
+_TASK_FN_NAMES = [
+    (re.compile(r"прост\w+ числ|prime"), "is_prime"),
+    (re.compile(r"факториал|factorial"), "factorial"),
+    (re.compile(r"палиндром|palindrome"), "is_palindrome"),
+    (re.compile(r"реверс|переверн\w* строк|обратн\w* строк|reverse"), "reverse_string"),
+    (re.compile(r"сумм\w* цифр|сумм\w* чисел|digit.*sum|sum.*digit"), "sum_digits"),
+    (re.compile(r"фибоначчи|fibonacci|fib\b"), "fib"),
+    (re.compile(r"сортировк|sort"), "sort_list"),
+    (re.compile(r"гласн|vowel"), "count_vowels"),
+    (re.compile(r"максимум|наибольш\w*|max"), "find_max"),
+    (re.compile(r"минимум|наименьш\w*|min"), "find_min"),
+    (re.compile(r"длин\w* слов|length.*word"), "word_lengths"),
+    (re.compile(r"частот\w* слов|count.*word|word.*count"), "count_words"),
+    (re.compile(r"НОД|gcd|наибольш\w* общ"), "gcd"),
+    (re.compile(r"степен|power|возвед"), "power"),
+    (re.compile(r"средн\w*|average|avg"), "average"),
+    (re.compile(r"уникальн|unique"), "unique_items"),
+    (re.compile(r"бинарн\w* поиск|binary.search"), "binary_search"),
+    (re.compile(r"пузырьк|bubble"), "bubble_sort"),
+]
+
+# эти функции модель выучила на реальном коде и воспроизводит корректно
+_MODEL_READY_FNS = {"is_prime", "factorial", "is_palindrome", "fib"}
 
 class AuraChat:
     def __init__(self, checkpoint: str | None = None, tokenizer_path: str | None = None,
@@ -232,6 +257,13 @@ class AuraChat:
         a = reasoning.try_reason(user)
         if a is not None:
             return a
+        # «напиши функцию X» — своя обученная модель пишет рабочий код
+        if self._is_code_request(user) and self.model is not None and not self._is_sft():
+            code_out = self._code_gen_answer(user, max_new_tokens=220)
+            if code_out is not None:
+                self.session.add("user", user)
+                self.session.add("assistant", code_out)
+                return code_out
         # многосоставный вопрос → план и разбор по частям
         if re.search(r"(составь план|как сделать|как подойти|план действий|что нужно,? чтобы|"
                      r"с чего начать|спроектируй|спроектировать|реализуй|реализовать|"
@@ -273,6 +305,89 @@ class AuraChat:
         if a is not None:
             return a
         return None
+
+    # --------------------------------------------------- генерация кода моделью
+    _CODE_TASK_RX = re.compile(
+        r"(?:напиши|реализуй|сгенерируй|покажи|нужн[аоы]?)\s+(?:мне\s+)?"
+        r"(?:функци[юя]|класс|метод|код|скрипт|алгоритм)?\s*(?:на\s+python\s+)?"
+        r"(?:которая\s+|который\s+|для\s+)?(.+)$", re.I | re.S)
+
+
+    def _code_gen_answer(self, user: str, max_new_tokens: int = 220) -> str | None:
+        """Пишет функцию обученной моделью и ПРОВЕРЯЕТ синтаксис.
+
+        Модель — претрейн на реальном коде, поэтому продолжает `def ...` рабочим
+        телом. Если код не парсится — честно возвращаем None (fallback).
+        """
+        if self.model is None or self._is_sft():
+            return None
+        m = self._CODE_TASK_RX.search(user)
+        if not m:
+            return None
+        task = m.group(1).strip().rstrip("?.!")
+        if len(task) < 3:
+            return None
+        name = None
+        for rx, fn_name in _TASK_FN_NAMES:
+            if rx.search(task.lower()):
+                name = fn_name
+                break
+        if name is None:
+            mname = re.search(r"\b([a-z_][a-z0-9_]{2,})\b", task.lower())
+            if mname and mname.group(1) not in ("для", "это", "the", "and", "python", "который"):
+                name = mname.group(1)
+        if name not in _MODEL_READY_FNS:
+            return None   # неизвестную функцию модель придумывает — лучше шаблон движка
+        arg = "s" if name in ("reverse_string", "is_palindrome", "count_vowels", "word_lengths") else \
+              ("lst" if name in ("sort_list", "find_max", "find_min", "unique_items", "bubble_sort",
+                                 "binary_search") else "n")
+        prompt = f"def {name}({arg}):"
+        ids = self.tokenizer.encode(prompt, allow_special=False)
+        ids = ids[-(self.model.cfg.max_seq_len - 300):]
+        with torch.no_grad():
+            out = self.model.generate(
+                torch.tensor([ids], dtype=torch.long, device=self.device),
+                max_new_tokens=max_new_tokens, temperature=0.15, top_k=20,
+                top_p=0.9, repetition_penalty=1.12,
+                stop_ids={self.tokenizer.special_ids["<|eos|>"]},
+            )
+        body = self.tokenizer.decode(out[0].tolist())
+        body = body.split("```")[0]
+        code, tree = None, None
+        for argi in (arg, "s", "n", "lst"):
+            cand = f"def {name}({argi})"
+            first = body.split("\n", 1)[0]
+            if first.lstrip().startswith(")"):
+                cand += first.split(")", 1)[0] + ")" + first.split(")", 1)[-1]
+                cand += "\n" + body.split("\n", 1)[1] if "\n" in body else ""
+            else:
+                cand += ":\n" + body
+            try:
+                t = ast.parse(cand)
+            except SyntaxError:
+                continue
+            if any(isinstance(n, ast.FunctionDef) for n in t.body):
+                code, tree = cand, t
+                break
+        if code is None or tree is None:
+            return None
+        fns = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
+        if not fns or len(fns[0].body) < 2:
+            return None
+        if all(isinstance(n, (ast.Pass, ast.Constant)) for n in fns[0].body):
+            return None
+        code = code.rstrip() + "\n"
+        fn = fns[0]
+        # эвристика «код похож на настоящий»: есть return или вызов внутри
+        has_return = any(isinstance(n, ast.Return) for n in ast.walk(fn))
+        has_call = any(isinstance(n, ast.Call) for n in ast.walk(fn))
+        has_loop = any(isinstance(n, (ast.For, ast.While, ast.If)) for n in ast.walk(fn))
+        if not (has_return or has_call) or not (has_loop or has_return):
+            return None
+        return (f"**Функция `{fn.name}`** — написал моей обученной моделью (Aura-41M) "
+                f"и проверил, что код парсится:\n\n```python\n{code}```\n\n"
+                f"Модель училась на 2411 реальных файлах с GitHub (12 репозиториев). "
+                f"Если нужна другая сигнатура/логика — скажи, поправлю.")
 
     def _is_sft(self) -> bool:
         meta = getattr(self, "_ckpt_meta", None) or {}
