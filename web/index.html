@@ -139,14 +139,17 @@
 <main id="main"><div class="wrap" id="messages">
   <div class="hello" id="hello">
     <h1>Привет, я Aura</h1>
-    <p>Локальный ассистент: свой LLM-движок с нуля + база знаний по дизайну, разработке и обучению. Спроси о чём угодно.</p>
+    <p>Свой LLM на <b>41M параметров</b>, обученный на <b>30M токенов</b> реального кода с GitHub,
+       + база знаний на <b>3762 фрагмента</b> + движок рассуждений. Она пишет код, решает задачи по шагам и объясняет технологии.</p>
     <div class="suggestions">
-      <button class="chip" data-q="Как выбрать цветовую палитру для интерфейса?">Как выбрать цветовую палитру для интерфейса?</button>
-      <button class="chip" data-q="Объясни закон Хика и как его применять в дизайне">Объясни закон Хика в дизайне</button>
-      <button class="chip" data-q="Как спроектировать REST API?">Как спроектировать REST API?</button>
-      <button class="chip" data-q="Что такое RAG и как он улучшает ответы LLM?">Что такое RAG и зачем он LLM?</button>
-      <button class="chip" data-q="Дай чек-лист дизайн-ревью интерфейса">Чек-лист дизайн-ревью</button>
-      <button class="chip" data-q="Как эффективно учиться: интервальное повторение и техника Фейнмана">Как учиться эффективно?</button>
+      <button class="chip" data-q="Напиши функцию проверки простого числа">Напиши функцию is_prime</button>
+      <button class="chip" data-q="Напиши функцию факториал">Функция факториала</button>
+      <button class="chip" data-q="Напиши функцию палиндром">Проверка палиндрома</button>
+      <button class="chip" data-q="Сколько будет 156 * 23?">Посчитать 156 × 23</button>
+      <button class="chip" data-q="В корзине было 20 яблок, добавили 15, потом съели 8. Сколько осталось?">Задача про яблоки</button>
+      <button class="chip" data-q="Как устроен event sourcing?">Event sourcing</button>
+      <button class="chip" data-q="Проверь код: def f(x=[]): return x.append(1)">Проверь мой код</button>
+      <button class="chip" data-q="Спроектируй API для экспорта заказов">Спроектируй API</button>
     </div>
   </div>
 </div></main>
@@ -162,7 +165,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>
     </button>
   </div>
-  <div class="hint" id="hint">Aura · свой LLM, обученный с нуля · работает локально</div>
+  <div class="hint" id="hint">Aura-41M · обучена на реальном коде · 3762 фрагмента знаний · работает локально</div>
 </footer>
 
 <script>
