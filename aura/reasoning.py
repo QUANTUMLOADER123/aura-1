@@ -286,6 +286,8 @@ _WP_PATTERNS = [
 # Каждый шаблон: (regex глагола, операция, вес). Порядок в тексте = порядок операций.
 _WP_VERBS = [
     (re.compile(r"\b(?:было|имел\w*|стоял\w*|лежал\w*|росл\w*)\s+(\d+(?:[.,]\d+)?)", re.I), "init", 0),
+    # «В корзине 20 яблок» / «На складе 100 кг» — предметная начальная величина
+    (re.compile(r"\b(?:в|на|у)\s+[\wа-яё]+(?:е|и|у|ом|ах|ой)?\s+(\d+(?:[.,]\d+)?)\s*[а-яёa-z]+", re.I), "init_weak", 0),
     (re.compile(r"\b(?:добавил\w*|положил\w*|привезл\w*|прин[её]с\w*|купил\w*|"
                 r"подарил\w*|дали|дала|дал|пришл\w*|налил\w*|заработал\w*|"
                 r"получил\w*|наш[её]л\w*)\s+(?:ещ[её]\s+)?(\d+(?:[.,]\d+)?)", re.I), "add", 1),
@@ -325,9 +327,20 @@ def _apply_ops(text: str) -> tuple[float, list[str]] | None:
     if not seq:
         return None
     # нужен инициатор: init ИЛИ первая операция add
-    if not (seq[0][0] == "init" or (seq[0][0] == "add")):
+    # стартовое число: если есть явное «было/имелось» — оно главнее
+    init_i = next((i for i, (k, _) in enumerate(seq) if k == "init"), None)
+    if init_i is None:
+        init_i = next((i for i, (k, _) in enumerate(seq) if k == "init_weak"), None)
+    if init_i is not None and init_i > 0:
+        # «было» встретилось позже add — переставляем начало
+        val = seq[init_i][1]
+        rest = [op for i, op in enumerate(seq) if i != init_i]
+        # операции до init (например «в корзине ... добавили») отбрасываем как контекст
+        seq = [("init", val)] + [op for i, op in enumerate(rest) if i >= init_i]
+    elif seq[0][0] in ("init", "init_weak", "add"):
+        val = seq[0][1]
+    else:
         return None
-    val = seq[0][1]
     steps = [f"Начало: {val:g}"]
     for kind, num in seq[1:]:
         if kind == "add":

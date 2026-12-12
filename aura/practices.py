@@ -12,6 +12,50 @@ from __future__ import annotations
 import re
 
 TOPICS: list[tuple[re.Pattern, str, str]] = [
+    # ─────────────────────────────── базовые концепции
+    (re.compile(r"рекурси\w*|recursion", re.I), "Рекурсия",
+     """**Рекурсия** — функция вызывает саму себя, пока не дойдёт до **базового случая**.
+
+**Два обязательных элемента:**
+1. **Базовый случай** — когда останавливаться (`n == 0`), иначе `RecursionError`.
+2. **Шаг приближения** — каждый вызов уменьшает задачу (`n - 1`), иначе бесконечность.
+
+```python
+def factorial(n: int) -> int:
+    if n <= 1:          # базовый случай
+        return 1
+    return n * factorial(n - 1)   # шаг приближения
+
+def walk(node):         # обход дерева — естественная рекурсия
+    visit(node)
+    for child in node.children:
+        walk(child)
+```
+
+**Как работает:** каждый вызов кладётся в стек вызовов (call stack). Глубина Python
+по умолчанию ~1000 — для глубоких структур используй явный стек:
+
+```python
+def walk_iter(root):
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        visit(node)
+        stack.extend(node.children)
+```
+
+**Когда не надо:** линейная задача (факториал, сумма списка) проще циклом;
+рекурсия оправдана для деревьев, графов, «разделяй и властвуй» (quicksort, mergesort).
+**Мемоизация** (`@lru_cache`) превращает экспоненциальную рекурсию в линейную.
+
+```python
+from functools import lru_cache
+
+@lru_cache(maxsize=None)
+def fib(n: int) -> int:
+    return n if n < 2 else fib(n - 1) + fib(n - 2)   # O(n) вместо O(2**n)
+```
+"""),
     # ─────────────────────────────── принципы
     (re.compile(r"\bSOLID\b", re.I), "SOLID",
      """**SOLID** — 5 принципов объектного дизайна (Robert Martin):

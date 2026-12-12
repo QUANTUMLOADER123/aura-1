@@ -215,6 +215,19 @@ class AuraChat:
         a = small_talk(user)
         if a is not None:
             return a
+        # чистые арифметические выражения: считаем и проверяем обратной операцией
+        mmath = re.fullmatch(
+            r"\s*(?:сколько\s+(?:будет|это)\s*)?([-+*/^().\d\s,]+)\s*(?:=|\?|\?\s*$)?\s*",
+            user, re.I)
+        if mmath and re.search(r"\d\s*[-+*/^]\s*\d", mmath.group(1)):
+            expr = mmath.group(1).replace(",", ".").strip()
+            calc = reasoning.calculate_verified(expr)
+            if calc is not None:
+                v = calc.value
+                val = f"{v:.0f}" if abs(v) >= 1e6 and v == int(v) else f"{v:g}"
+                return (f"**Считаю: `{expr}`**\n\n"
+                        f"Результат: **{val}**\n"
+                        f"Проверка: {'✅ обратной операцией — сходится' if calc.verified else '⚠️ не сходится'}")
         # текстовые задачи с пошаговым рассуждением
         a = reasoning.try_reason(user)
         if a is not None:
@@ -241,13 +254,14 @@ class AuraChat:
         a = winsdk.answer(user)
         if a is not None:
             return a
-        # реальные материалы с GitHub (system design, DDD, паттерны, pytest-доки…)
-        if use_kb and self._kb_is_confident(user, threshold=6.0):
-            return self._kb_answer(user)
-        # инженерные практики: SOLID, тесты, SQL, безопасность, отладка…
+        # инженерные практики: SOLID, рекурсия, тесты, SQL, безопасность, отладка…
+        # идут раньше KB: точный разбор темы важнее похожего чанка из доков
         a = practices.answer(user)
         if a is not None:
             return a
+        # реальные материалы с GitHub (system design, DDD, паттерны, pytest-доки…)
+        if use_kb and self._kb_is_confident(user, threshold=6.0):
+            return self._kb_answer(user)
         # инструменты разработки из каталога GitHub
         a = self.toolbox.try_answer(user)
         if a is not None:
