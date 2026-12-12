@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aura — локальный ИИ-ассистент</title>
+<style>
+  :root {
+    --bg: #0e1014;
+    --surface: #161920;
+    --surface-2: #1d212b;
+    --border: #2a2f3c;
+    --text: #e8eaf0;
+    --text-muted: #9aa1b2;
+    --primary: #6c8cff;
+    --primary-hover: #7f9aff;
+    --on-primary: #0b0f1a;
+    --success: #3ddc97;
+    --radius: 14px;
+    --font: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg); color: var(--text); font-family: var(--font);
+    display: flex; flex-direction: column;
+    background-image: radial-gradient(ellipse 80% 50% at 50% -10%, rgba(108,140,255,.13), transparent);
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 22px; border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(12px); position: sticky; top: 0; z-index: 10;
+    background: rgba(14,16,20,.75);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; }
+  .logo {
+    width: 28px; height: 28px; border-radius: 9px;
+    background: linear-gradient(135deg, #6c8cff, #a56cff);
+    display: grid; place-items: center; font-size: 14px; color: #fff;
+    box-shadow: 0 0 22px rgba(108,140,255,.45);
+  }
+  .status {
+    display: flex; align-items: center; gap: 7px;
+    font-size: 12px; color: var(--text-muted);
+    background: var(--surface); border: 1px solid var(--border);
+    padding: 5px 11px; border-radius: 999px;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); box-shadow: 0 0 8px var(--success); }
+  .dot.off { background: #f0b429; box-shadow: 0 0 8px #f0b429; }
+  main { flex: 1; overflow-y: auto; padding: 28px 16px 120px; scroll-behavior: smooth; }
+  .wrap { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+  .hello { text-align: center; padding: 42px 0 10px; }
+  .hello h1 { font-size: clamp(26px, 5vw, 36px); font-weight: 700; letter-spacing: -0.02em; margin-bottom: 10px; }
+  .hello p { color: var(--text-muted); font-size: 15px; line-height: 1.55; max-width: 480px; margin: 0 auto; }
+  .suggestions { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 10px; margin-top: 26px; }
+  .chip {
+    text-align: left; background: var(--surface); border: 1px solid var(--border);
+    color: var(--text); padding: 13px 15px; border-radius: 12px; cursor: pointer;
+    font-size: 13.5px; line-height: 1.45; transition: border-color .15s, background .15s, transform .15s;
+    font-family: inherit;
+  }
+  .chip:hover { border-color: var(--primary); background: var(--surface-2); transform: translateY(-1px); }
+  .msg { display: flex; gap: 12px; align-items: flex-start; animation: rise .25s ease-out; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+  .avatar {
+    flex: 0 0 30px; width: 30px; height: 30px; border-radius: 9px;
+    display: grid; place-items: center; font-size: 12px; font-weight: 700;
+    margin-top: 2px;
+  }
+  .msg.user .avatar { background: var(--surface-2); border: 1px solid var(--border); color: var(--text-muted); }
+  .msg.bot .avatar { background: linear-gradient(135deg, #6c8cff, #a56cff); color: #fff; box-shadow: 0 0 14px rgba(108,140,255,.35); }
+  .bubble { max-width: calc(100% - 42px); font-size: 15px; line-height: 1.65; }
+  .msg.user .bubble {
+    background: var(--surface-2); border: 1px solid var(--border);
+    padding: 11px 15px; border-radius: 4px 14px 14px 14px; white-space: pre-wrap;
+  }
+  .msg.bot .bubble { padding-top: 5px; }
+  .bubble p { margin: 0 0 10px; } .bubble p:last-child { margin-bottom: 0; }
+  .bubble h3 { font-size: 15.5px; margin: 14px 0 7px; }
+  .bubble ul, .bubble ol { margin: 6px 0 10px; padding-left: 22px; }
+  .bubble li { margin: 3px 0; }
+  .bubble code { background: var(--surface-2); padding: 2px 6px; border-radius: 5px; font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .bubble pre { background: var(--surface); border: 1px solid var(--border); padding: 12px 14px; border-radius: 10px; overflow-x: auto; margin: 10px 0; }
+  .bubble pre code { background: none; padding: 0; }
+  .sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .src {
+    font-size: 11.5px; color: var(--text-muted); background: var(--surface);
+    border: 1px solid var(--border); padding: 3px 9px; border-radius: 999px;
+  }
+  .meta { font-size: 11.5px; color: var(--text-muted); margin-top: 8px; opacity: .8; }
+  .typing { display: inline-flex; gap: 4px; padding: 4px 0; }
+  .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); animation: blink 1.2s infinite; }
+  .typing span:nth-child(2) { animation-delay: .18s; } .typing span:nth-child(3) { animation-delay: .36s; }
+  @keyframes blink { 0%, 70%, 100% { opacity: .25; } 35% { opacity: 1; } }
+  footer {
+    position: fixed; bottom: 0; left: 0; right: 0; padding: 14px 16px 18px;
+    background: linear-gradient(to top, var(--bg) 62%, transparent);
+  }
+  .composer {
+    max-width: 780px; margin: 0 auto; display: flex; gap: 9px; align-items: flex-end;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+    padding: 9px 9px 9px 16px; transition: border-color .15s;
+  }
+  .composer:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(108,140,255,.14); }
+  textarea {
+    flex: 1; background: none; border: none; outline: none; resize: none;
+    color: var(--text); font-family: inherit; font-size: 15px; line-height: 1.5;
+    max-height: 180px; padding: 7px 0;
+  }
+  textarea::placeholder { color: var(--text-muted); }
+  .send {
+    width: 38px; height: 38px; border-radius: 11px; border: none; cursor: pointer;
+    background: var(--primary); color: var(--on-primary); display: grid; place-items: center;
+    transition: background .15s, transform .1s; flex-shrink: 0;
+  }
+  .send:hover { background: var(--primary-hover); } .send:active { transform: scale(.94); }
+  .send:disabled { opacity: .4; cursor: not-allowed; }
+  .send svg { width: 18px; height: 18px; }
+  .kb-toggle {
+    display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted);
+    cursor: pointer; user-select: none; padding: 0 4px 0 2px; white-space: nowrap;
+  }
+  .kb-toggle input { accent-color: var(--primary); }
+  .hint { max-width: 780px; margin: 8px auto 0; text-align: center; font-size: 11px; color: var(--text-muted); opacity: .65; }
+  @media (max-width: 520px) { header { padding: 12px 14px; } main { padding-bottom: 130px; } .suggestions { grid-template-columns: 1fr; } .kb-label { display: none; } }
+  .newchat { background: none; border: 1px solid var(--border); color: var(--text-muted); padding: 6px 12px; border-radius: 9px; cursor: pointer; font-size: 12.5px; font-family: inherit; }
+  .newchat:hover { color: var(--text); border-color: var(--text-muted); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><div class="logo">✦</div> Aura</div>
+  <div style="display:flex;gap:10px;align-items:center">
+    <button class="newchat" id="newchat">Новый чат</button>
+    <div class="status"><span class="dot" id="dot"></span><span id="status-text">подключение…</span></div>
+  </div>
+</header>
+
+<main id="main"><div class="wrap" id="messages">
+  <div class="hello" id="hello">
+    <h1>Привет, я Aura</h1>
+    <p>Локальный ассистент: свой LLM-движок с нуля + база знаний по дизайну, разработке и обучению. Спроси о чём угодно.</p>
+    <div class="suggestions">
+      <button class="chip" data-q="Как выбрать цветовую палитру для интерфейса?">Как выбрать цветовую палитру для интерфейса?</button>
+      <button class="chip" data-q="Объясни закон Хика и как его применять в дизайне">Объясни закон Хика в дизайне</button>
+      <button class="chip" data-q="Как спроектировать REST API?">Как спроектировать REST API?</button>
+      <button class="chip" data-q="Что такое RAG и как он улучшает ответы LLM?">Что такое RAG и зачем он LLM?</button>
+      <button class="chip" data-q="Дай чек-лист дизайн-ревью интерфейса">Чек-лист дизайн-ревью</button>
+      <button class="chip" data-q="Как эффективно учиться: интервальное повторение и техника Фейнмана">Как учиться эффективно?</button>
+    </div>
+  </div>
+</div></main>
+
+<footer>
+  <div class="composer">
+    <textarea id="input" rows="1" placeholder="Спроси Aura…" autofocus></textarea>
+    <label class="kb-toggle" title="Использовать базу знаний">
+      <input type="checkbox" id="kb" checked>
+      <span class="kb-label">База знаний</span>
+    </label>
+    <button class="send" id="send" aria-label="Отправить">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>
+    </button>
+  </div>
+  <div class="hint" id="hint">Aura · свой LLM, обученный с нуля · работает локально</div>
+</footer>
+
+<script>
+const messagesEl = document.getElementById('messages');
+const input = document.getElementById('input');
+const sendBtn = document.getElementById('send');
+const kb = document.getElementById('kb');
+const hint = document.getElementById('hint');
+let busy = false;
+
+function el(tag, cls, html) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html !== undefined) e.innerHTML = html;
+  return e;
+}
+
+// очень лёгкий markdown-рендер (безопасный: сначала экранирование)
+function esc(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function renderMD(text) {
+  let t = esc(text);
+  const blocks = t.split(/```(\w*)\n?/);
+  let out = '', inCode = false;
+  for (let i = 0; i < blocks.length; i++) {
+    if (i % 2 === 1) { inCode = true; continue; }
+    const chunk = blocks[i];
+    if (inCode) { out += '<pre><code>' + chunk + '</code></pre>'; inCode = false; continue; }
+    out += chunk
+      .replace(/^### (.+)$/gm, '<h3>$1</h3>')
+      .replace(/^## (.+)$/gm, '<h3>$1</h3>')
+      .replace(/^# (.+)$/gm, '<h3>$1</h3>')
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
+      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+      .replace(/^\s*[-*] (.+)$/gm, '<li>$1</li>')
+      .replace(/^\s*(\d+)[.)] (.+)$/gm, '<li>$2</li>');
+  }
+  out = out.replace(/(<li>[\s\S]*?<\/li>)(?!\s*<li>)/g, function(m){ return '<ul>' + m + '</ul>'; });
+  out = out.split(/\n{2,}/).map(p => p.trim().startsWith('<') ? p : (p.trim() ? '<p>' + p.replace(/\n/g, '<br>') + '</p>' : '')).join('');
+  return out || '<p></p>';
+}
+
+function addMsg(role, content, sources, meta) {
+  const m = el('div', 'msg ' + role);
+  const av = el('div', 'avatar', role === 'user' ? 'Я' : '✦');
+  const bub = el('div', 'bubble');
+  if (role === 'bot') bub.innerHTML = renderMD(content); else bub.textContent = content;
+  m.append(av, bub);
+  if (sources && sources.length) {
+    const s = el('div', 'sources');
+    sources.forEach(x => s.append(el('span', 'src', esc(x.title))));
+    bub.append(s);
+  }
+  if (meta) bub.append(el('div', 'meta', meta));
+  messagesEl.append(m);
+  document.getElementById('main').scrollTop = 1e9;
+  return bub;
+}
+
+async function ask(text) {
+  if (busy || !text.trim()) return;
+  busy = true; sendBtn.disabled = true;
+  const hello = document.getElementById('hello');
+  if (hello) hello.remove();
+  addMsg('user', text);
+  input.value = ''; input.style.height = 'auto';
+  const bub = addMsg('bot', '');
+  bub.innerHTML = '<div class="typing"><span></span><span></span><span></span></div>';
+  try {
+    const r = await fetch('/api/chat', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({message: text, use_kb: kb.checked})
+    });
+    const data = await r.json();
+    if (data.error) { bub.innerHTML = '<p style="color:#ff8a8a">' + esc(data.error) + '</p>'; }
+    else {
+      const modeName = data.mode === 'hybrid'
+          ? 'Aura + локальная LLM'
+          : (data.mode === 'neural' ? 'модель Aura' : 'Aura база знаний');
+      bub.innerHTML = renderMD(data.answer);
+      if (data.sources && data.sources.length) {
+        const s = el('div', 'sources');
+        data.sources.forEach(x => s.append(el('span', 'src', esc(x.title))));
+        bub.append(s);
+      }
+      bub.append(el('div', 'meta', modeName + ' · ' + (data.ms/1000).toFixed(2) + ' с'));
+    }
+  } catch (e) {
+    bub.innerHTML = '<p style="color:#ff8a8a">Сервер недоступен: ' + esc(String(e)) + '</p>';
+  }
+  busy = false; sendBtn.disabled = false;
+  document.getElementById('main').scrollTop = 1e9;
+  input.focus();
+}
+
+sendBtn.addEventListener('click', () => ask(input.value));
+input.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(input.value); }
+});
+input.addEventListener('input', () => {
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 180) + 'px';
+});
+document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => ask(c.dataset.q)));
+document.getElementById('newchat').addEventListener('click', async () => {
+  await fetch('/api/reset', {method: 'POST'});
+  messagesEl.innerHTML = '';
+  location.reload();
+});
+
+fetch('/api/health').then(r => r.json()).then(d => {
+  const dot = document.getElementById('dot');
+  const st = document.getElementById('status-text');
+  if (d.backend) { st.textContent = 'гибрид · ' + d.backend; }
+  else if (d.model) { st.textContent = 'Aura LLM + знания'; }
+  else { dot.classList.add('off'); st.textContent = 'база знаний (' + d.kb_chunks + ' фрагм.)'; }
+  if (d.backend) hint.textContent = 'Aura: знания + инструменты + ' + d.backend + ' · всё локально';
+  else if (d.model) hint.textContent = 'Aura · обученная модель + ' + d.kb_chunks + ' фрагментов знаний · локально';
+}).catch(() => {});
+</script>
+</body>
+</html>

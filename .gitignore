@@ -1,0 +1,32 @@
+# === Aura ===
+# данные и артефакты обучения (воспроизводятся скриптами)
+data/raw/
+data/processed/
+data/processed_raw/
+data/raw_code/
+data/processed_v2/
+knowledge/index.pkl
+corpus/
+checkpoints/
+exports/
+*.pt
+*.pth
+*.gguf
+*.safetensors
+*.bin
+*.faiss
+# кэш и окружения
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+# ОС / редакторы
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

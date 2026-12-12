@@ -1,0 +1,215 @@
+"""Тесты новых движков фазы 3: toolbox, testgen, cigen, code_master."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from aura import cigen, testgen, toolbox  # noqa: E402
+from aura.code_master import small_talk, try_answer  # noqa: E402
+
+
+# ─────────────────────────────── математика
+def test_math_percent():
+    assert "36" in try_answer("15% от 240")
+
+
+def test_math_equation():
+    out = try_answer("Реши уравнение 3x + 5 = 20")
+    assert "5" in out and "x" in out and "Ответ" in out
+
+
+def test_math_base_conversion():
+    assert "11111111" in try_answer("Переведи 255 из 10 в 2 систему счисления")
+
+
+def test_math_power():
+    assert "1024" in try_answer("2 в степени 10")
+
+
+def test_no_false_math():
+    # не должно пытаться «решать» обычный текст
+    assert try_answer("что такое дизайн-система") is None
+
+
+def test_small_talk():
+    assert "Aura" in small_talk("Привет!")
+    assert small_talk("Расскажи про BFS") is None
+
+
+# ─────────────────────────────── toolbox
+def test_toolbox_catalog_loaded():
+    tb = toolbox.ToolBox()
+    assert sum(len(v) for v in tb.catalog.values()) > 100, "каталог GitHub не собран"
+
+
+def test_toolbox_card():
+    tb = toolbox.ToolBox()
+    rec = tb.find("pytest")
+    assert rec is not None
+    assert "pytest" in tb.card(rec)
+
+
+def test_toolbox_compare_stdlib():
+    tb = toolbox.ToolBox()
+    out = tb.try_answer("Что лучше: pytest или unittest?")
+    assert out is not None and "unittest" in out
+
+
+def test_toolbox_advise_tests():
+    tb = toolbox.ToolBox()
+    out = tb.try_answer("Какие библиотеки для тестирования в Python?")
+    assert out is not None and "pytest" in out.lower()
+
+
+# ─────────────────────────────── testgen
+def test_testgen_generates_runnable_code():
+    src = '''
+def add(a: int, b: int) -> int:
+    """Складывает."""
+    return a + b
+
+def divide(a: float, b: float) -> float:
+    if b == 0:
+        raise ZeroDivisionError("b=0")
+    return a / b
+'''
+    code = testgen.gen_tests(src, "calc")
+    assert "def test_add_smoke" in code
+    assert "pytest.raises(ZeroDivisionError)" in code
+    # сгенерированный код должен быть валидным Python
+    compile(code, "<tests>", "exec")
+
+
+def test_testgen_empty_module():
+    code = testgen.gen_tests("x = 1\n", "mod")
+    assert "публичных функций" in code
+
+
+# ─────────────────────────────── cigen
+def test_cigen_detect_python(tmp_path):
+    (tmp_path / "requirements.txt").write_text("fastapi\npsycopg\nredis\n")
+    st = cigen.detect(tmp_path)
+    assert st["python"] and st["fastapi"] and st["postgres"] and st["redis"]
+
+
+def test_cigen_compose_no_duplicate_depends_on():
+    import yaml
+    d = yaml.safe_load(cigen.compose({"postgres": True, "redis": True}))
+    deps = d["services"]["app"]["depends_on"]
+    assert set(deps) == {"db", "redis"}
+
+
+def test_cigen_ci_is_valid_yaml():
+    import yaml
+    yaml.safe_load(cigen.gh_actions_python({"python": True}))
+    yaml.safe_load(cigen.gh_actions_node({"node": True, "package_manager": "npm"}))
+
+
+# ─────────────────────────────── practices
+def test_practices_solid_not_solidjs():
+    from aura import practices
+    out = practices.answer("Что такое SOLID?")
+    assert out is not None and "Single Responsibility" in out
+    assert "solidjs" not in out.lower()
+
+
+def test_practices_topics_cover_key_areas():
+    from aura import practices
+    for q in ["flaky тесты", "мокнуть базу", "оптимизировать SQL", "SOLID",
+              "Dockerfile", "монолит или микросервисы", "безопасность API"]:
+        assert practices.answer(q) is not None, f"нет ответа на: {q}"
+
+
+def test_practices_no_false_positive():
+    from aura import practices
+    assert practices.answer("сколько будет 2+2") is None
+
+
+def test_chat_routes_solid_to_practices():
+    from aura.chat import AuraChat
+    c = AuraChat(checkpoint=None, tokenizer_path=ROOT / "checkpoints" / "tokenizer.json")
+    out = c.answer("Что такое SOLID?")
+    assert "Single Responsibility" in out
+
+
+def test_big_number_formatting():
+    # раньше выдавало 7.00665e+06 вместо точного числа
+    assert "7006652" in try_answer("Сколько будет 1234*5678?")
+    assert "e+" not in try_answer("1234*5678")
+
+
+def test_float_formatting():
+    out = try_answer("10/4")
+    assert "2.5" in out
+
+
+# ─────────────────────────────── reasoning
+def test_reasoning_decompose():
+    from aura.reasoning import decompose
+    p = decompose("Найди сумму 5 и 7, затем умножь на 2")
+    assert p is not None and len(p.steps) == 2
+
+
+def test_reasoning_verified_calc():
+    from aura.reasoning import calculate_verified
+    r = calculate_verified("1234*5678")
+    assert r is not None and r.value == 7006652 and r.verified
+
+
+def test_reasoning_word_problem():
+    from aura.reasoning import try_reason
+    out = try_reason("В корзине было 15 яблок, добавили ещё 8, потом съели 3")
+    assert out is not None and "20" in out and "Ответ" in out
+
+
+def test_reasoning_plan():
+    from aura.reasoning import plan
+    p = plan("Добавить API для экспорта заказов")
+    assert len(p.steps) >= 5 and any("API" in s.text or "ресурс" in s.text for s in p.steps)
+
+
+def test_reasoning_critique_finds_issues():
+    from aura.reasoning import critique
+    c = critique("Как известно, это важно. ```python\nprint(1)")
+    assert c.score < 100 and "незакрытый" in " ".join(c.issues)
+
+
+def test_reasoning_review_code():
+    from aura.reasoning import review_code
+    out = review_code("def f(x, c=[]):\n  try: pass\n  except: pass\n")
+    assert "изменяемый" in out and "except" in out and "/100" in out
+
+
+def test_reasoning_review_syntax_error():
+    from aura.reasoning import review_code
+    out = review_code("def f(:\n  pass\n")
+    assert "Синтаксическая ошибка" in out
+
+
+def test_reasoning_sequence_ops():
+    """Поток операций: порядок глаголов в тексте = порядок вычислений."""
+    from aura.reasoning import try_reason
+    # сначала потратил, потом заработал — порядок важен
+    out = try_reason("Было 100 рублей, потратил 35, потом заработал 50. Сколько стало?")
+    assert out is not None and "115" in out
+    # удвоение
+    out2 = try_reason("Было 12 литров, вылили 5, добавили 3, удвоили. Сколько стало?")
+    assert out2 is not None and "20" in out2
+
+
+def test_reasoning_no_false_positive():
+    """На обычных вопросах решатель задач не должен срабатывать."""
+    from aura.reasoning import try_reason
+    for q in ["Как устроен event sourcing?", "Что такое Docker?", "Напиши функцию"]:
+        assert try_reason(q) is None
+
+
+def test_reasoning_ast_metrics():
+    """AST-метрики: функции без docstring и с многими параметрами."""
+    from aura.reasoning import review_code
+    code = "def f(a, b, c, d, e, f2, g, h):\n    return a\n"
+    out = review_code(code)
+    assert "параметров" in out and "docstring" in out

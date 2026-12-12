@@ -1,0 +1,14 @@
+{
+  "vocab_size": 16384,
+  "n_layer": 14,
+  "n_head": 12,
+  "n_kv_head": 3,
+  "d_model": 768,
+  "d_head": 64,
+  "max_seq_len": 1024,
+  "rope_theta": 10000.0,
+  "norm_eps": 1e-05,
+  "dropout": 0.0,
+  "tie_embeddings": true,
+  "qk_norm": true
+}

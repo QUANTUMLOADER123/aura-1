@@ -1,0 +1,410 @@
+"""Чат-движок Aura: системная персона, память диалога, RAG, генерация.
+
+Два режима:
+  1. Neural — своя обученная модель (aura chat).
+  2. Knowledge — быстрый ответ из базы знаний (без генерации) для слабых ПК.
+Пользовательский ввод форматируется спецтокенами:
+  <|system|>персона<|user|>вопрос<|assistant|>ответ<|eos|>
+"""
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import torch
+
+from .backend import BackendError, OllamaBackend, OpenAICompatBackend
+from .cigen import try_answer as ci_answer
+from .code_master import small_talk
+from .code_master import try_answer as code_answer
+from . import practices, reasoning, winsdk
+from .refactor import refactor_code
+from .toolbox import ToolBox
+from .model import AuraLM
+from .rag import KnowledgeBase
+from .tokenizer import BPETokenizer
+from .tools import maybe_run_tools
+
+SYSTEM_PERSONA = """Ты Aura — умный русскоязычный ассистент: программист (Python, JS/TS, SQL),
+эксперт по дизайну, разработке и обучению, хорошо считаешь.
+Отвечай по делу, структурированно, без воды. Код — в блоках ``` с языком и краткими пояснениями.
+Используй факты из базы знаний, если они есть. Если чего-то не знаешь — честно скажи.
+Пиши на языке пользователя."""
+
+CODER_PERSONA = """Ты Aura — senior-разработчик и наставник. Пиши корректный, читаемый код с обработкой
+краевых случаев, тестами и разбором сложности. Объясняй решения по шагам. Математику решай пошагово,
+проверяй результат. Отвечай на языке пользователя, без воды."""
+
+
+@dataclass
+class ChatMessage:
+    role: str  # system | user | assistant
+    content: str
+
+
+@dataclass
+class ChatSession:
+    history: list[ChatMessage] = field(default_factory=list)
+    max_turns: int = 12  # сколько реплик держать в контексте
+
+    def add(self, role: str, content: str) -> None:
+        self.history.append(ChatMessage(role, content))
+        if len(self.history) > self.max_turns * 2:
+            self.history = self.history[-self.max_turns * 2:]
+
+    def render(self, system: str, user: str, kb_context: str = "") -> str:
+        sys_txt = system
+        if kb_context:
+            sys_txt += "\n\n### База знаний (факты):\n" + kb_context
+        parts = [f"<|system|>{sys_txt}\n"]
+        for m in self.history:
+            tag = "<|user|>" if m.role == "user" else "<|assistant|>"
+            parts.append(f"{tag}{m.content}\n")
+        parts.append(f"<|user|>{user}\n<|assistant|>")
+        return "".join(parts)
+
+
+class AuraChat:
+    def __init__(self, checkpoint: str | None = None, tokenizer_path: str | None = None,
+                 kb_path: str | None = None, device: str | None = None) -> None:
+        self.device = torch.device(device) if device else self._auto_device()
+        root = Path(__file__).resolve().parent.parent
+        self.tokenizer = BPETokenizer.load(tokenizer_path or root / "checkpoints" / "tokenizer.json")
+        self.model: AuraLM | None = None
+        if checkpoint:
+            self.model, self._step, self._ckpt_meta = AuraLM.from_checkpoint(
+                checkpoint, map_location=self.device)
+            self.model.to(self.device).eval()
+        self.kb: KnowledgeBase | None = None
+        kb_path = kb_path or KnowledgeBase.default_path()
+        if Path(kb_path).exists():
+            try:
+                self.kb = KnowledgeBase.load(kb_path)
+            except Exception as e:  # noqa: BLE001
+                print(f"[chat] не удалось загрузить индекс базы знаний: {e}")
+        self.session = ChatSession()
+        self.persona = SYSTEM_PERSONA
+        # гибридный режим: локальная LLM через Ollama (Qwen2.5-Coder-7B и др.)
+        self.toolbox = ToolBox()
+        self.backend = None
+        self.backend_name = None
+        self._init_backend(root)
+
+    def _init_backend(self, root: Path) -> None:
+        mode = os.environ.get("AURA_BACKEND", "auto").lower()
+        if mode in ("off", "none", "local"):
+            return
+        ollama_model = os.environ.get("AURA_OLLAMA_MODEL", "qwen2.5-coder:7b")
+        host = os.environ.get("AURA_OLLAMA_HOST", "http://127.0.0.1:11434")
+        if mode in ("auto", "ollama"):
+            ob = OllamaBackend(model=ollama_model, host=host)
+            if ob.available() and ob.has_model():
+                self.backend, self.backend_name = ob, f"ollama:{ollama_model}"
+                print(f"[chat] гибрид: {self.backend_name}")
+                return
+            if mode == "ollama":
+                print("[chat] Ollama недоступен или модель не скачана "
+                      f"(ollama pull {ollama_model}) — остаюсь на встроенном движке")
+        if mode in ("auto", "openai"):
+            oa = OpenAICompatBackend(model=os.environ.get("AURA_OPENAI_MODEL", "local"),
+                                     host=os.environ.get("AURA_OPENAI_HOST", "http://127.0.0.1:1234"),
+                                     api_key=os.environ.get("AURA_OPENAI_KEY", ""),
+                                     timeout=240)
+            try:
+                # лёгкая проба: пустой список моделей
+                import urllib.request
+                urllib.request.urlopen(oa.host + "/v1/models", timeout=2)
+                self.backend, self.backend_name = oa, f"openai:{oa.model}"
+                print(f"[chat] гибрид: {self.backend_name}")
+            except Exception:  # noqa: BLE001
+                pass
+
+    @staticmethod
+    def _auto_device() -> torch.device:
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+
+    # ------------------------------------------------------------ RAG
+    def retrieve(self, query: str, top_k: int = 3) -> str:
+        if self.kb is None:
+            return ""
+        return self.kb.context(query, top_k=top_k, max_chars=2500)
+
+    # ------------------------------------------------------------ генерация
+    def _encode_prompt(self, text: str) -> torch.Tensor:
+        ids = self.tokenizer.encode(text, allow_special=True)
+        # ограничение контекста
+        max_ctx = self.model.cfg.max_seq_len - 256 if self.model else 2048
+        if len(ids) > max_ctx:
+            ids = ids[-max_ctx:]
+        return torch.tensor([ids], dtype=torch.long, device=self.device)
+
+    @torch.no_grad()
+    def generate(self, prompt: str, max_new_tokens: int = 400, temperature: float = 0.7,
+                 top_k: int = 50, top_p: float = 0.92, repetition_penalty: float = 1.15) -> str:
+        assert self.model is not None, "модель не загружена"
+        ids = self._encode_prompt(prompt)
+        out = self.model.generate(
+            ids, max_new_tokens=max_new_tokens, temperature=temperature, top_k=top_k,
+            top_p=top_p, repetition_penalty=repetition_penalty,
+            stop_ids={self.tokenizer.special_ids["<|eos|>"]},
+        )
+        return self.tokenizer.decode(out[0].tolist()).strip()
+
+    # ------------------------------------------------------------ маршрутизация
+    def _is_code_request(self, text: str) -> bool:
+        low = text.lower()
+        code_words = ["код", "функци", "напиши", "реализуй", "программ", "скрипт", "класс",
+                      "python", "javascript", "js", "typescript", "sql", "react", "алгоритм",
+                      "ошибк", "traceback", "debug", "тест", "api", "рефактор"]
+        return any(w in low for w in code_words)
+
+    def _is_math_request(self, text: str) -> bool:
+        low = text.lower()
+        has_number = bool(re.search(r"\d", text))
+        math_words = ["сколько", "посчитай", "вычисли", "процент", "уравнени", "корень",
+                      "факториал", "степени", "дроб", "площад", "объём", "объем",
+                      "вероятност", "нок", "нод", "сумм", "произведен", "раздел", "минус",
+                      "плюс", "умнож", "делени"]
+        return has_number and any(w in low for w in math_words)
+
+    def _local_answer(self, user: str, use_kb: bool) -> str | None:
+        """Вычисления и шаблоны кода: точные ответы без LLM."""
+        # код в сообщении → статический анализ/рефакторинг
+        m = re.search(r"```(\w*)\n([\s\S]+?)```", user)
+        _review_ask = re.search(r"(проверь|ошибк|баг|улучши|рефактор|review|разбери|что не так|"
+                                r"почему не работает|исправ|оцени)", user.lower())
+        _inline_code: str | None = None
+        if not m and _review_ask:
+            # код без бэктиков: берём непрерывный блок строк после первого def/class/import
+            lines = user.splitlines()
+            start = None
+            for i, ln in enumerate(lines):
+                if re.match(r"\s*(?:def|class|import|from|@)\s", ln):
+                    start = i
+                    break
+            if start is not None:
+                block = []
+                for ln in lines[start:]:
+                    if ln.strip() == "" or re.match(r"\s", ln) or re.match(
+                            r"\s*(?:def|class|import|from|@|return|[\w.]+\s*[=(]|#)", ln):
+                        block.append(ln)
+                    else:
+                        break
+                if block:
+                    _inline_code = "\n".join(block)
+        if (m or _inline_code) and _review_ask:
+            if m is not None and m.re.groups >= 2:
+                lang = (m.group(1) or "python").lower()
+                code = m.group(2)
+            else:
+                lang, code = "python", (_inline_code or "")
+            report = reasoning.review_code(code, lang)
+            # для Python дополнительно структурный анализ
+            if lang in ("python", "py", ""):
+                try:
+                    report += "\n\n" + refactor_code(code, "code.py", write=False)
+                except Exception:  # noqa: BLE001
+                    pass
+            return report
+        a = small_talk(user)
+        if a is not None:
+            return a
+        # чистые арифметические выражения: считаем и проверяем обратной операцией
+        mmath = re.fullmatch(
+            r"\s*(?:сколько\s+(?:будет|это)\s*)?([-+*/^().\d\s,]+)\s*(?:=|\?|\?\s*$)?\s*",
+            user, re.I)
+        if mmath and re.search(r"\d\s*[-+*/^]\s*\d", mmath.group(1)):
+            expr = mmath.group(1).replace(",", ".").strip()
+            calc = reasoning.calculate_verified(expr)
+            if calc is not None:
+                v = calc.value
+                val = f"{v:.0f}" if abs(v) >= 1e6 and v == int(v) else f"{v:g}"
+                return (f"**Считаю: `{expr}`**\n\n"
+                        f"Результат: **{val}**\n"
+                        f"Проверка: {'✅ обратной операцией — сходится' if calc.verified else '⚠️ не сходится'}")
+        # текстовые задачи с пошаговым рассуждением
+        a = reasoning.try_reason(user)
+        if a is not None:
+            return a
+        # многосоставный вопрос → план и разбор по частям
+        if re.search(r"(составь план|как сделать|как подойти|план действий|что нужно,? чтобы|"
+                     r"с чего начать|спроектируй|спроектировать|реализуй|реализовать|"
+                     r"внедри|внедрить|как правильно)\b", user.lower()):
+            return reasoning.plan(user).render()
+        # код в сообщении → генерация тестов
+        mtest = re.search(r"```(\w*)\n([\s\S]+?)```", user)
+        if mtest and re.search(r"(напиши|сгенерируй|создай|нужны|сделай)\s+.*тест", user.lower()):
+            from .testgen import gen_tests
+            lang = (mtest.group(1) or "python").lower()
+            if lang in ("python", "py", ""):
+                tests = gen_tests(mtest.group(2), module_name="module")
+                return ("Сгенерировал pytest-тесты по твоему коду. Проверь ожидания (TODO) "
+                        "и сохрани в `tests/`:\n\n```python\n" + tests + "```")
+        # CI/CD, Docker, pre-commit — по реальной структуре проекта
+        a = ci_answer(user)
+        if a is not None:
+            return a
+        # Windows/системные рецепты с готовым кодом
+        a = winsdk.answer(user)
+        if a is not None:
+            return a
+        # инженерные практики: SOLID, рекурсия, тесты, SQL, безопасность, отладка…
+        # идут раньше KB: точный разбор темы важнее похожего чанка из доков
+        a = practices.answer(user)
+        if a is not None:
+            return a
+        # реальные материалы с GitHub (system design, DDD, паттерны, pytest-доки…)
+        if use_kb and self._kb_is_confident(user, threshold=6.0):
+            return self._kb_answer(user)
+        # инструменты разработки из каталога GitHub
+        a = self.toolbox.try_answer(user)
+        if a is not None:
+            return a
+        a = maybe_run_tools(user)
+        if a is not None:
+            return a
+        a = code_answer(user)
+        if a is not None:
+            return a
+        return None
+
+    def _is_sft(self) -> bool:
+        meta = getattr(self, "_ckpt_meta", None) or {}
+        return meta.get("type") == "sft"
+
+    def _sft_generate(self, user: str, kb_ctx: str, max_new_tokens: int, temperature: float) -> str:
+        """Диалоговая генерация: модель после SFT знает формат <|user|>/<|assistant|>."""
+        prompt = self.session.render(self.persona, user, kb_ctx)
+        ids = self.tokenizer.encode(prompt, allow_special=True)
+        max_ctx = self.model.cfg.max_seq_len - 256
+        ids = ids[-max_ctx:]
+        with torch.no_grad():
+            out = self.model.generate(  # возвращает ТОЛЬКО новые токены
+                torch.tensor([ids], dtype=torch.long, device=self.device),
+                max_new_tokens=max_new_tokens, temperature=temperature, top_k=40,
+                top_p=0.9, repetition_penalty=1.1,
+                stop_ids={self.tokenizer.special_ids["<|eos|>"]},
+            )
+        text = self.tokenizer.decode(out[0].tolist()).strip()
+        text = re.split(r"<\|(?:user|system|bos|eos)\|>", text)[0].strip()
+        return text or "(модель не ответила)"
+
+    def _pretrain_generate(self, user: str, max_new_tokens: int, temperature: float) -> str:
+        """Генерация претрейн-моделью: простой текстовый промпт, продолжение — ответ."""
+        assert self.model is not None
+        cons = re.search(r"(?:продолжи|допиши|продолжение)\s*[:\-]?\s*(.+)$", user, re.I | re.S)
+        prompt = cons.group(1).strip() if cons else user.strip()
+        ids = self.tokenizer.encode(prompt, allow_special=False)
+        max_ctx = self.model.cfg.max_seq_len - 256
+        ids = ids[-max_ctx:]
+        input_ids = torch.tensor([ids], dtype=torch.long, device=self.device)
+        out = self.model.generate(
+            input_ids, max_new_tokens=max_new_tokens, temperature=temperature, top_k=50,
+            top_p=0.92, repetition_penalty=1.15,
+            stop_ids={self.tokenizer.special_ids["<|eos|>"]},
+        )
+        text = self.tokenizer.decode(out[0].tolist()).strip()
+        return text or "(модель не продолжила текст)"
+
+    def _backend_answer(self, user: str, kb_ctx: str, max_new_tokens: int,
+                        temperature: float) -> str:
+        """Гибридный режим: знания Aura + локальная LLM через Ollama."""
+        persona = CODER_PERSONA if self._is_code_request(user) or self._is_math_request(user) else self.persona
+        sys_txt = persona
+        if kb_ctx:
+            sys_txt += "\n\nФакты из базы знаний Aura (используй, если релевантно):\n" + kb_ctx
+        messages: list[dict] = [{"role": "system", "content": sys_txt}]
+        for m in self.session.history[-12:]:
+            messages.append({"role": m.role, "content": m.content})
+        messages.append({"role": "user", "content": user})
+        try:
+            return self.backend.chat(messages, temperature=temperature,
+                                     max_tokens=max(max_new_tokens, 1024))
+        except BackendError as e:
+            print(f"[chat] backend error: {e}")
+            # деградация: встроенная модель/база знаний
+            if self.model is not None:
+                prompt = self.session.render(persona, user, kb_ctx)
+                return self.generate(prompt, max_new_tokens=max_new_tokens, temperature=temperature)
+            return self._kb_answer(user)
+
+    # ------------------------------------------------------------ основной ответ
+    def answer(self, user: str, use_kb: bool = True, max_new_tokens: int = 400,
+               temperature: float = 0.7) -> str:
+        # 1) вычислимые запросы (контраст, палитра, математика, код-шаблоны) — точно
+        local = self._local_answer(user, use_kb)
+        if local is not None:
+            self.session.add("user", user)
+            self.session.add("assistant", local)
+            return local
+        kb_ctx = self.retrieve(user, top_k=3) if use_kb else ""
+        # 2) гибридный режим: локальная LLM побольше
+        if self.backend is not None:
+            text = self._backend_answer(user, kb_ctx, max_new_tokens, temperature)
+            self.session.add("user", user)
+            self.session.add("assistant", text)
+            return text
+        # 3) своя обученная модель: отвечаем ею только на «творческие»/свободные запросы,
+        #    когда база знаний не даёт точного ответа (модель претрейн — стиль она знает лучше)
+        if self.model is None:
+            return self._kb_answer(user)
+        if kb_ctx and self._kb_is_confident(user):
+            return self._kb_answer(user)
+        text = (self._sft_generate(user, kb_ctx, max_new_tokens, temperature)
+                if self._is_sft() else
+                self._pretrain_generate(user, max_new_tokens, temperature))
+        self.session.add("user", user)
+        self.session.add("assistant", text)
+        return text
+
+    def _kb_is_confident(self, user: str, threshold: float = 4.0) -> bool:
+        """Есть ли в базе знаний действительно релевантный ответ (порог по BM25)."""
+        if self.kb is None:
+            return False
+        try:
+            hits = self.kb.search(user, top_k=2)
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(hits) and hits[0][1] >= threshold
+
+    def _kb_answer(self, user: str) -> str:
+        """Ответ без LLM: самые релевантные фрагменты, очищенные и с источниками."""
+        if self.kb is None:
+            return ("Модель ещё не обучена, а индекс базы знаний не собран.\n"
+                    "Запусти `python scripts/build_knowledge.py`, затем — "
+                    "`python scripts/train.py` (см. README).")
+        hits = self.kb.search(user, top_k=3)
+        if not hits:
+            return ("В моей базе знаний нет ответа на это. Я знаю дизайн, фронтенд/бэкенд, "
+                    "AI-инженерию, карьеру и обучение. Переформулируй вопрос или добавь "
+                    "материалы в папку knowledge/ — и пересобери индекс.")
+        parts = []
+        seen_titles = set()
+        for ch, score in hits:
+            title = ch.title
+            body = re.sub(r"^#+\s*", "", ch.text, flags=re.M).strip()
+            # убираем служебную строку «Категория: ...» и дублирующий заголовок
+            body = re.sub(r"^Категория:[^\n]*\n+", "", body)
+            for _ in range(2):
+                body = re.sub(r"^\s*" + re.escape(title) + r"\s*\n+", "", body)
+            if title in seen_titles:
+                continue
+            seen_titles.add(title)
+            parts.append(f"**{title}**\n{body}")
+        sources = ", ".join(sorted({ch.source.replace(".md", "") for ch, _ in hits}))
+        text = "\n\n".join(parts)
+        text += f"\n\n_Источники: {sources}_"
+        text += "\n\n_(Подробный режим базы знаний. После обучения модели ответы станут диалоговыми.)_"
+        self.session.add("user", user)
+        self.session.add("assistant", text)
+        return text
+
+    # ------------------------------------------------------------ практические утилиты
+    def explain(self, topic: str) -> str:
+        return self.answer(f"Объясни простыми словами: {topic}")
