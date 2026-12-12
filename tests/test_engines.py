@@ -106,3 +106,30 @@ def test_cigen_ci_is_valid_yaml():
     import yaml
     yaml.safe_load(cigen.gh_actions_python({"python": True}))
     yaml.safe_load(cigen.gh_actions_node({"node": True, "package_manager": "npm"}))
+
+
+# ─────────────────────────────── practices
+def test_practices_solid_not_solidjs():
+    from aura import practices
+    out = practices.answer("Что такое SOLID?")
+    assert out is not None and "Single Responsibility" in out
+    assert "solidjs" not in out.lower()
+
+
+def test_practices_topics_cover_key_areas():
+    from aura import practices
+    for q in ["flaky тесты", "мокнуть базу", "оптимизировать SQL", "SOLID",
+              "Dockerfile", "монолит или микросервисы", "безопасность API"]:
+        assert practices.answer(q) is not None, f"нет ответа на: {q}"
+
+
+def test_practices_no_false_positive():
+    from aura import practices
+    assert practices.answer("сколько будет 2+2") is None
+
+
+def test_chat_routes_solid_to_practices():
+    from aura.chat import AuraChat
+    c = AuraChat(checkpoint=None, tokenizer_path=ROOT / "checkpoints" / "tokenizer.json")
+    out = c.answer("Что такое SOLID?")
+    assert "Single Responsibility" in out

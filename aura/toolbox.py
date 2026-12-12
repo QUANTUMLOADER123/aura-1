@@ -104,8 +104,11 @@ class ToolBox:
     # ------------------------------------------------------------ поиск
     def find(self, name: str) -> dict | None:
         n = name.lower().strip()
+        # короткие/нерелевантные строки не должны матчить инструменты
+        if len(n) < 2 or n in {"n", "1", "2", "0", "none", "null", "что", "как", "это"}:
+            return None
         for bname, rec in self.builtin.items():
-            if n == bname or n in rec["full_name"].lower():
+            if n == bname:
                 return rec
         if n in self.by_name:
             return self.by_name[n]
@@ -241,7 +244,7 @@ class ToolBox:
                     return res
 
         # карточка инструмента
-        m = re.search(r"(?:расскажи|что такое|карточка|подробнее)\s+(?:про\s+)?([\w.\-]+)", low)
+        m = re.search(r"(?:расскажи|что такое|карточка|подробнее)\s+(?:про\s+|о\s+)?([\w.\-]{2,})", low)
         if m:
             rec = self.find(m.group(1))
             if rec:
