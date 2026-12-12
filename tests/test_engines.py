@@ -133,3 +133,14 @@ def test_chat_routes_solid_to_practices():
     c = AuraChat(checkpoint=None, tokenizer_path=ROOT / "checkpoints" / "tokenizer.json")
     out = c.answer("Что такое SOLID?")
     assert "Single Responsibility" in out
+
+
+def test_big_number_formatting():
+    # раньше выдавало 7.00665e+06 вместо точного числа
+    assert "7006652" in try_answer("Сколько будет 1234*5678?")
+    assert "e+" not in try_answer("1234*5678")
+
+
+def test_float_formatting():
+    out = try_answer("10/4")
+    assert "2.5" in out

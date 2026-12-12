@@ -78,9 +78,21 @@ MATH_PATTERNS: list[tuple[re.Pattern, str]] = [
 
 
 def _fmt(x: float) -> str:
-    if isinstance(x, float) and x.is_integer():
-        return str(int(x))
-    return f"{x:g}" if abs(x) < 1e12 else f"{x:.6e}"
+    """Человекочитаемый формат: целые без экспоненты, дробные — до 10 знаков."""
+    if isinstance(x, bool):
+        return str(x)
+    if isinstance(x, int):
+        return str(x)
+    if isinstance(x, float):
+        if x.is_integer() and abs(x) < 1e18:
+            return str(int(x))
+        if abs(x) < 1e-6:
+            return f"{x:.6e}"
+        if abs(x) < 1e12:
+            # убираем хвостовые нули
+            return f"{x:.10g}"
+        return f"{x:.6e}"
+    return str(x)
 
 
 def solve_math(text: str) -> str | None:
