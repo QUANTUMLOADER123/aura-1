@@ -320,3 +320,16 @@ aura ci --path . --write
 
 `python -m pytest tests/ -q` → **23 passed** (включая toolbox, testgen, cigen,
 математику и защиту от ложных срабатываний).
+
+### Экспертные ответы по практикам (25 тем)
+
+`aura/practices.py` — проверенные знания с примерами кода, без LLM:
+
+SOLID · DRY/KISS/YAGNI · пирамида тестов · flaky-тесты · моки · покрытие ·
+фикстуры · параметризация · тесты FastAPI · профилирование · оптимизация SQL ·
+кэширование · слоистая архитектура · код-ревью · Git · отладка · безопасность ·
+Dockerfile · логирование · монолит/микросервисы · **N+1** · **rate limiting** ·
+**feature flags** · **REST vs GraphQL** · **деплой**.
+
+В базе знаний добавлены плейбуки: `backend/06-testing-playbook.md`,
+`07-ci-cd-playbook.md`, `08-architecture-playbook.md` (390 чанков всего).
