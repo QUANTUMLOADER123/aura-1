@@ -315,6 +315,168 @@ SQL_PATTERNS = [
 ]
 
 
+CODE_PATTERNS += [
+    # ─────────────────────────────────────── базовые функции (частые задачи)
+    (re.compile(r"прост\w+ числ|is_prime|проверк\w* прост", re.I), "Проверка простого числа",
+     """def is_prime(n: int) -> bool:
+    if n < 2:
+        return False
+    i = 2
+    while i * i <= n:
+        if n % i == 0:
+            return False
+        i += 1
+    return True""",
+     "O(√n): достаточно проверить делители до корня."),
+    (re.compile(r"факториал|factorial", re.I), "Факториал",
+     """def factorial(n: int) -> int:
+    if n < 0:
+        raise ValueError("n должно быть >= 0")
+    result = 1
+    for i in range(2, n + 1):
+        result *= i
+    return result""",
+     "Итеративно: O(n) время, O(1) память. Для больших n — math.factorial."),
+    (re.compile(r"палиндром|palindrome", re.I), "Проверка палиндрома",
+     """def is_palindrome(s: str) -> bool:
+    s = "".join(ch.lower() for ch in s if ch.isalnum())
+    return s == s[::-1]""",
+     "Сначала нормализуем (регистр, только буквы/цифры), затем сравниваем со срезом."),
+    (re.compile(r"реверс\w* строк|переверн\w* строк|обратн\w* строк|reverse.*string", re.I),
+     "Реверс строки",
+     """def reverse_string(s: str) -> str:
+    return s[::-1]""",
+     "Срез с шагом −1 — самый быстрый способ (O(n))."),
+    (re.compile(r"сумм\w* цифр|sum.*digit|цифр\w* числа", re.I), "Сумма цифр числа",
+     """def sum_digits(n: int) -> int:
+    return sum(int(d) for d in str(abs(n)))""",
+     "abs() — чтобы корректно работало с отрицательными числами."),
+    (re.compile(r"гласн|vowel", re.I), "Подсчёт гласных",
+     """def count_vowels(s: str) -> int:
+    vowels = set("aeiouyаеёиоуыэюя")
+    return sum(1 for ch in s.lower() if ch in vowels)""",
+     "set быстрее списка для проверки вхождения."),
+    (re.compile(r"максимум|наибольш|find_max|max\b", re.I), "Максимум списка",
+     """def find_max(items: list) -> object:
+    if not items:
+        raise ValueError("пустой список")
+    best = items[0]
+    for x in items[1:]:
+        if x > best:
+            best = x
+    return best""",
+     "Вручную за O(n). В проде — max(items)."),
+    (re.compile(r"минимум|наименьш|find_min|min\b", re.I), "Минимум списка",
+     """def find_min(items: list) -> object:
+    if not items:
+        raise ValueError("пустой список")
+    best = items[0]
+    for x in items[1:]:
+        if x < best:
+            best = x
+    return best""",
+     "Вручную за O(n). В проде — min(items)."),
+    (re.compile(r"уникальн|unique|дедупл|убрать повтор", re.I), "Уникальные элементы",
+     """def unique_items(items: list) -> list:
+    seen = set()
+    out = []
+    for x in items:
+        if x not in seen:
+            seen.add(x)
+            out.append(x)
+    return out""",
+     "Сохраняет порядок первого появления (dict.fromkeys — короче)."),
+    (re.compile(r"частот\w* слов|count.*word|word.*count|словарь.*слов", re.I), "Частоты слов",
+     """from collections import Counter
+
+def word_frequencies(text: str) -> dict[str, int]:
+    words = re.findall(r"\w+", text.lower())
+    return dict(Counter(words).most_common())""",
+     "Counter + most_common: сортировка по частоте за O(n log n)."),
+    (re.compile(r"НОД|gcd|наибольш\w* общ\w* делит", re.I), "НОД (алгоритм Евклида)",
+     """def gcd(a: int, b: int) -> int:
+    while b:
+        a, b = b, a % b
+    return a""",
+     "Алгоритм Евклида: O(log min(a, b)). В проде — math.gcd."),
+    (re.compile(r"степен|power|возвед", re.I), "Быстрое возведение в степень",
+     """def power(base: int, exp: int) -> int:
+    result = 1
+    while exp:
+        if exp & 1:
+            result *= base
+        base *= base
+        exp >>= 1
+    return result""",
+     "Бинарное возведение: O(log exp) вместо O(exp)."),
+    (re.compile(r"средн\w*|average|avg\b", re.I), "Среднее значение",
+     """def average(numbers: list[float]) -> float:
+    if not numbers:
+        raise ValueError("пустой список")
+    return sum(numbers) / len(numbers)""",
+     "Проверяем пустоту — иначе ZeroDivisionError."),
+    (re.compile(r"пузырьк|bubble", re.I), "Сортировка пузырьком",
+     """def bubble_sort(arr: list) -> list:
+    a = arr[:]
+    n = len(a)
+    for i in range(n):
+        swapped = False
+        for j in range(0, n - i - 1):
+            if a[j] > a[j + 1]:
+                a[j], a[j + 1] = a[j + 1], a[j]
+                swapped = True
+        if not swapped:
+            break
+    return a""",
+     "O(n²), но с early-exit на почти отсортированных данных — O(n)."),
+    (re.compile(r"анаграмм|anagram", re.I), "Проверка анаграмм",
+     """from collections import Counter
+
+def is_anagram(a: str, b: str) -> bool:
+    norm = lambda s: Counter(ch.lower() for ch in s if ch.isalnum())
+    return norm(a) == norm(b)""",
+     "Counter сравнивает частоты за O(n)."),
+    (re.compile(r"бинарн\w* поиск|binary.search", re.I), "Бинарный поиск (своя версия)",
+     """def binary_search(arr: list, target) -> int:
+    lo, hi = 0, len(arr) - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if arr[mid] == target:
+            return mid
+        if arr[mid] < target:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1""",
+     "O(log n). Массив должен быть отсортирован."),
+    (re.compile(r"пересечен|intersection|общ\w* элемент", re.I), "Пересечение списков",
+     """def intersection(a: list, b: list) -> list:
+    return list(set(a) & set(b))""",
+     "Сеты: O(n + m). Порядок не сохраняется — при нужде используй dict."),
+    (re.compile(r"сортиров\w* словар|sort.*dict|сортиров.*слов", re.I), "Сортировка словаря",
+     """def sort_dict_by_value(d: dict, reverse: bool = True) -> dict:
+    return dict(sorted(d.items(), key=lambda kv: kv[1], reverse=reverse))""",
+     "sorted с key — стабильная сортировка за O(n log n)."),
+    (re.compile(r"таблиц\w* умнож|multiplication.*table", re.I), "Таблица умножения",
+     """def multiplication_table(n: int) -> list[str]:
+    return [f"{i} x {n} = {i * n}" for i in range(1, 11)]""",
+     "Список строк — легко вывести или проверить в тесте."),
+    (re.compile(r"прост\w* делител|prime factor", re.I), "Простые делители",
+     """def prime_factors(n: int) -> list[int]:
+    factors = []
+    d = 2
+    while d * d <= n:
+        while n % d == 0:
+            factors.append(d)
+            n //= d
+        d += 1
+    if n > 1:
+        factors.append(n)
+    return factors""",
+     "Перебор делителей до √n: O(√n)."),
+]
+
+
 def answer_code(text: str) -> str | None:
     low = text.lower()
     for rx, title, code, note in CODE_PATTERNS:
