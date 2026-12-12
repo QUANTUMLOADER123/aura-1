@@ -177,10 +177,33 @@ class AuraChat:
         """Вычисления и шаблоны кода: точные ответы без LLM."""
         # код в сообщении → статический анализ/рефакторинг
         m = re.search(r"```(\w*)\n([\s\S]+?)```", user)
-        if m and re.search(r"(проверь|ошибк|баг|улучши|рефактор|review|разбери|что не так|"
-                           r"почему не работает|исправ|оцени)", user.lower()):
-            lang = (m.group(1) or "python").lower()
-            code = m.group(2)
+        _review_ask = re.search(r"(проверь|ошибк|баг|улучши|рефактор|review|разбери|что не так|"
+                                r"почему не работает|исправ|оцени)", user.lower())
+        _inline_code: str | None = None
+        if not m and _review_ask:
+            # код без бэктиков: берём непрерывный блок строк после первого def/class/import
+            lines = user.splitlines()
+            start = None
+            for i, ln in enumerate(lines):
+                if re.match(r"\s*(?:def|class|import|from|@)\s", ln):
+                    start = i
+                    break
+            if start is not None:
+                block = []
+                for ln in lines[start:]:
+                    if ln.strip() == "" or re.match(r"\s", ln) or re.match(
+                            r"\s*(?:def|class|import|from|@|return|[\w.]+\s*[=(]|#)", ln):
+                        block.append(ln)
+                    else:
+                        break
+                if block:
+                    _inline_code = "\n".join(block)
+        if (m or _inline_code) and _review_ask:
+            if m is not None and m.re.groups >= 2:
+                lang = (m.group(1) or "python").lower()
+                code = m.group(2)
+            else:
+                lang, code = "python", (_inline_code or "")
             report = reasoning.review_code(code, lang)
             # для Python дополнительно структурный анализ
             if lang in ("python", "py", ""):
