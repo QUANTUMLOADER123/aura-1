@@ -79,6 +79,84 @@ class BPETokenizer:
 
     # ---------------------------------------------------------------- обучение
     @staticmethod
+    def _gpt2_byte_chars() -> dict[int, str]:
+        """Байт -> unicode-символ (маппинг GPT-2 ByteLevel)."""
+        bs = (list(range(ord("!"), ord("~") + 1))
+              + list(range(ord("\u00a1"), ord("\u00ac") + 1))
+              + list(range(ord("\u00ae"), ord("\u00ff") + 1)))
+        cs = bs[:]
+        n = 0
+        for b in range(256):
+            if b not in bs:
+                bs.append(b)
+                cs.append(256 + n)
+                n += 1
+        return dict(zip(bs, (chr(c) for c in cs)))
+
+    def _train_fast(self, docs: list[str], min_freq: int = 2) -> "BPETokenizer":
+        """Обучение через Rust-BPE: секунды вместо десятков минут."""
+        import json as _json
+        import time as _time
+
+        from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
+
+        t0 = _time.time()
+        tok = Tokenizer(models.BPE(unk_token=None))
+        tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=True)
+        tok.decoder = decoders.ByteLevel()
+        trainer = trainers.BpeTrainer(
+            vocab_size=self.vocab_size,
+            special_tokens=SPECIAL_TOKENS,
+            initial_alphabet=pre_tokenizers.ByteLevel.alphabet(),
+            min_frequency=min_freq,
+            show_progress=False,
+        )
+        tok.train_from_iterator(docs, trainer=trainer)
+        print(f"[tokenizer] Rust-BPE обучен за {_time.time() - t0:.1f}s", flush=True)
+
+        payload = _json.loads(tok.to_str())
+        vocab: dict[str, int] = payload["model"]["vocab"]
+        merge_list: list[list[str]] = payload["model"]["merges"]
+
+        byte_of_char = {c: b for b, c in self._gpt2_byte_chars().items()}
+
+        def token_bytes(piece: str) -> bytes:
+            return bytes(byte_of_char[ch] for ch in piece if ch in byte_of_char)
+
+        # id, назначенные нами: 0..255 байты, 256..261 спецтокены, далее слияния
+        our_id: dict[str, int] = {}
+        for piece in vocab:
+            raw = token_bytes(piece)
+            if len(raw) == 1:
+                our_id[piece] = raw[0]
+        for name in SPECIAL_TOKENS:
+            our_id[name] = self.special_ids[name]
+
+        self.merges = {}
+        self.ranks = {}
+        self.id_tokens = {i: bytes([i]) for i in range(256)}
+        for name, sid in self.special_ids.items():
+            self.id_tokens[sid] = name.encode("utf-8")
+
+        nid = self.num_base_tokens
+        skipped = 0
+        for left, right in merge_list:
+            merged = left + right
+            if left in our_id and right in our_id:
+                a, b = our_id[left], our_id[right]
+                self.merges[(a, b)] = nid
+                self.ranks[(a, b)] = len(self.ranks)
+                self.id_tokens[nid] = self.id_tokens[a] + self.id_tokens[b]
+                our_id[merged] = nid
+                nid += 1
+            else:
+                skipped += 1
+        self.vocab_size = nid
+        print(f"[tokenizer] merges перенесено: {len(self.merges):,} "
+              f"(пропущено {skipped}), vocab={self.vocab_size}", flush=True)
+        return self
+
+    @staticmethod
     def _encode_base(text: str) -> bytes:
         return text.encode("utf-8", errors="replace")
 
@@ -89,12 +167,15 @@ class BPETokenizer:
         return out
 
     def train(self, docs: list[str], workers: int = 0, min_freq: int = 2) -> "BPETokenizer":
-        """Обучает BPE по частотам претокенов (инкрементальный алгоритм).
+        """Обучает BPE. Быстрый путь — Rust-библиотека ``tokenizers``.
 
-        Каждая итерация применяет самое частое слияние только к словам, где
-        эта пара встречается, и локально обновляет счётчики. Это на порядки
-        быстрее наивного «пересчитать все пары на каждом шаге».
+        Таблица слияний переносится в собственный формат, поэтому encode/decode
+        остаются нашими (byte-level, детерминированные).
         """
+        try:
+            return self._train_fast(docs, min_freq=min_freq)
+        except Exception as exc:  # pragma: no cover - fallback на чистый Python
+            print(f"[tokenizer] Rust-BPE недоступен ({exc}); чистый Python", flush=True)
         freq: Counter = Counter()
         for d in docs:
             for w in self._pretoken_batch(d):

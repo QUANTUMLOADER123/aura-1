@@ -320,5 +320,33 @@
   "topic": "Uber Go style guide",
   "license": "Apache-2.0",
   "chars": 82265
+ },
+ "linux4yourself-book__readme": {
+  "repo": "Linux4Yourself/book",
+  "path": "README.md",
+  "topic": "Сборка Linux с нуля: руководство",
+  "license": "CC-BY-4.0",
+  "chars": 1575
+ },
+ "net-vlador-arch-linux-install-guide-ru__readme": {
+  "repo": "NET-VLADOR/Arch-Linux-Install-Guide-RU",
+  "path": "README.md",
+  "topic": "Установка Arch Linux: гайд",
+  "license": "MIT",
+  "chars": 24230
+ },
+ "kotilevets-postgresql-skill-tree__readme": {
+  "repo": "Kotilevets/postgresql-skill-tree",
+  "path": "README.md",
+  "topic": "PostgreSQL: дерево навыков и SQL",
+  "license": "MIT",
+  "chars": 18206
+ },
+ "yandex-cloud-docs__readme": {
+  "repo": "yandex-cloud/docs",
+  "path": "README.md",
+  "topic": "Yandex Cloud: документация на русском",
+  "license": "CC-BY-4.0",
+  "chars": 2693
  }
 }

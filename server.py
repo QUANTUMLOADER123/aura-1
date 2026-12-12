@@ -130,6 +130,11 @@ class Handler(BaseHTTPRequestHandler):
             super().log_message(fmt, *args)
 
 
+def _tok_path() -> str:
+    """Путь к токенизатору: AURA_TOKENIZER или checkpoints/tokenizer.json."""
+    return os.environ.get("AURA_TOKENIZER") or str(ROOT / "checkpoints" / "tokenizer.json")
+
+
 def build_engine(checkpoint: str | None):
     from aura.chat import AuraChat
     ck = checkpoint or os.environ.get("AURA_CHECKPOINT") or str(ROOT / "checkpoints" / "aura_final.pt")
@@ -141,10 +146,10 @@ def build_engine(checkpoint: str | None):
     if ck is None:
         print("[server] чекпоинт модели не найден — режим базы знаний")
     try:
-        return AuraChat(checkpoint=ck, tokenizer_path=str(ROOT / "checkpoints" / "tokenizer.json"))
+        return AuraChat(checkpoint=ck, tokenizer_path=_tok_path())
     except Exception as e:  # noqa: BLE001
         print(f"[server] ошибка загрузки модели: {e}")
-        return AuraChat(checkpoint=None, tokenizer_path=str(ROOT / "checkpoints" / "tokenizer.json"))
+        return AuraChat(checkpoint=None, tokenizer_path=_tok_path())
 
 
 def main() -> None:

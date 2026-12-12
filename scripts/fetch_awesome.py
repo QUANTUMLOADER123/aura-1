@@ -37,6 +37,12 @@ SOURCES: list[tuple[str, str | None, str, str]] = [
     ("DovAmir/awesome-design-patterns", "README.md", "Паттерны проектирования", "MIT"),
     ("faif/python-patterns", "README.md", "Паттерны на Python", "MIT"),
     ("kamranahmedse/design-patterns-for-humans", "README.md", "Паттерны простыми словами", "MIT"),
+    # ── русскоязычные материалы (сообщество, открытые лицензии)
+    ("Linux4Yourself/book", "README.md", "Сборка Linux с нуля: руководство", "CC-BY-4.0"),
+    ("NET-VLADOR/Arch-Linux-Install-Guide-RU", "README.md", "Установка Arch Linux: гайд", "MIT"),
+    ("Kotilevets/postgresql-skill-tree", "README.md", "PostgreSQL: дерево навыков и SQL", "MIT"),
+    ("Dyakonov/IML", "README.md", "Введение в машинное обучение (МГУ)", "MIT"),
+    ("yandex-cloud/docs", "README.md", "Yandex Cloud: документация на русском", "CC-BY-4.0"),
     # ── Python
     ("vinta/awesome-python", "README.md", "Awesome Python", "CC0-1.0"),
     ("TheAlgorithms/Python", "README.md", "Алгоритмы на Python", "MIT"),

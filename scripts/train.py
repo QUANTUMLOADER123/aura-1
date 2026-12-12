@@ -42,6 +42,12 @@ PRESETS = {
 
 
 def main() -> int:
+    import os as _os
+
+    _threads = int(_os.environ.get("AURA_THREADS", "0")) or min(4, _os.cpu_count() or 1)
+    torch.set_num_threads(_threads)
+    print(f"[train] потоков CPU: {_threads}", flush=True)
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=str(ROOT / "configs" / "aura-36m.json"))
     ap.add_argument("--preset", default="6gb", choices=list(PRESETS))
@@ -51,6 +57,10 @@ def main() -> int:
     ap.add_argument("--resume", default=None)
     ap.add_argument("--shard-dir", default=str(ROOT / "data" / "processed"))
     ap.add_argument("--out-dir", default=str(ROOT / "checkpoints"))
+    ap.add_argument("--batch-size", type=int, default=None, help="переопределить batch")
+    ap.add_argument("--seq-len", type=int, default=None, help="переопределить длину контекста")
+    ap.add_argument("--no-eval", action="store_true", help="не считать val loss (экономит RAM)")
+    ap.add_argument("--grad-accum", type=int, default=None, help="шагов накопления градиента")
     args = ap.parse_args()
 
     with open(args.config, encoding="utf-8") as f:
@@ -65,6 +75,14 @@ def main() -> int:
         resume=args.resume,
         **preset,
     )
+    if args.batch_size:
+        train_cfg.batch_size = args.batch_size
+    if args.seq_len:
+        train_cfg.seq_len = args.seq_len
+    if args.grad_accum:
+        train_cfg.grad_accum = args.grad_accum
+    if args.no_eval:
+        train_cfg.eval_every = 0
     if args.steps:
         train_cfg.max_steps = args.steps
     if args.lr:

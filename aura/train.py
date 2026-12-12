@@ -74,9 +74,9 @@ class TrainCfg:
     grad_ckpt: bool = True
     # лог/чекпоинты
     log_every: int = 10
-    eval_every: int = 500
+    eval_every: int = 500  # 0 = отключить
     eval_batches: int = 20
-    ckpt_every: int = 500
+    ckpt_every: int = 100
     keep_last: int = 3
     resume: str | None = None
     seed: int = 1337
@@ -187,7 +187,7 @@ def train(cfg: TrainCfg) -> AuraLM:
                 flush=True,
             )
             log_loss, log_n = 0.0, 0
-        if step % cfg.eval_every == 0 or step == cfg.max_steps:
+        if cfg.eval_every and (step % cfg.eval_every == 0 or step == cfg.max_steps):
             val = evaluate(model, ds, device, ac_dtype, cfg.batch_size, cfg.seq_len, cfg.eval_batches)
             print(f"[eval] step {step} | val loss {val:.4f} | ppl {math.exp(min(val, 20)):.1f}", flush=True)
         if step % cfg.ckpt_every == 0 or step == cfg.max_steps:
