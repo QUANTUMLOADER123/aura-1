@@ -213,3 +213,26 @@ def test_reasoning_ast_metrics():
     code = "def f(a, b, c, d, e, f2, g, h):\n    return a\n"
     out = review_code(code)
     assert "параметров" in out and "docstring" in out
+
+
+def test_execute_sandbox_runs_code():
+    """Песочница выполняет код и возвращает вывод."""
+    from aura.execute import verify_function
+    code = "def sq(x):\n    return x * x\n"
+    r = verify_function(code, ["sq(5)", "sq(9)"])
+    assert r.ok and "sq(5) = 25" in r.stdout and "sq(9) = 81" in r.stdout
+
+
+def test_execute_blocks_dangerous():
+    """Опасные конструкции отсекаются."""
+    from aura.execute import run_python
+    assert not run_python("import os\nos.system('rm -rf /')").ok
+    assert not run_python("eval('1+1')").ok
+    assert not run_python("while True:\n    pass", timeout=1).ok
+
+
+def test_execute_reports_errors():
+    """Ошибки исполнения возвращаются понятным текстом."""
+    from aura.execute import run_python
+    r = run_python("print(1/0)")
+    assert not r.ok and "ZeroDivisionError" in r.error

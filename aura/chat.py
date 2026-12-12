@@ -88,6 +88,14 @@ _TASK_FN_NAMES = [
     (re.compile(r"пузырьк|bubble"), "bubble_sort"),
 ]
 
+# тестовые аргументы, чтобы проверить сгенерированную функцию на реальных данных
+_FN_TESTS = {
+    "is_prime": ["{f}(7)", "{f}(8)", "{f}(13)", "{f}(1)"],
+    "factorial": ["{f}(0)", "{f}(1)", "{f}(5)", "{f}(6)"],
+    "is_palindrome": ["{f}('шалаш')", "{f}('привет')", "{f}('А роза упала на лапу Азора')"],
+    "fib": ["{f}(0)", "{f}(1)", "{f}(10)"],
+}
+
 # эти функции модель выучила на реальном коде и воспроизводит корректно
 _MODEL_READY_FNS = {"is_prime", "factorial", "is_palindrome", "fib"}
 
@@ -399,8 +407,20 @@ class AuraChat:
         has_loop = any(isinstance(n, (ast.For, ast.While, ast.If)) for n in ast.walk(fn))
         if not (has_return or has_call) or not (has_loop or has_return):
             return None
+        check = ""
+        tpls = _FN_TESTS.get(name)
+        if tpls:
+            from .execute import verify_function
+            calls = [t.format(f=fn.name) for t in tpls]
+            res = verify_function(code, calls)
+            if res.ok:
+                check = "\n\n**Проверил на реальных примерах:**\n```\n" + \
+                        re.sub(r"^\s+", "", res.stdout.strip()) + "\n```"
+            else:
+                check = "\n\n⚠️ Проверка не удалась (модель ошиблась):\n```\n" + \
+                        (res.error or res.stdout)[:400] + "\n```"
         return (f"**Функция `{fn.name}`** — написал моей обученной моделью (Aura-41M) "
-                f"и проверил, что код парсится:\n\n```python\n{code}```\n\n"
+                f"и проверил, что код парсится:\n\n```python\n{code}```{check}\n\n"
                 f"Модель училась на 2411 реальных файлах с GitHub (12 репозиториев). "
                 f"Если нужна другая сигнатура/логика — скажи, поправлю.")
 
