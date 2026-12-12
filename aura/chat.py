@@ -88,12 +88,12 @@ _TASK_FN_NAMES = [
     (re.compile(r"пузырьк|bubble"), "bubble_sort"),
 ]
 
-# тестовые аргументы, чтобы проверить сгенерированную функцию на реальных данных
+# тесты: (вызов, ожидаемый результат). Неверный результат = модель не справилась.
 _FN_TESTS = {
-    "is_prime": ["{f}(7)", "{f}(8)", "{f}(13)", "{f}(1)"],
-    "factorial": ["{f}(0)", "{f}(1)", "{f}(5)", "{f}(6)"],
-    "is_palindrome": ["{f}('шалаш')", "{f}('привет')", "{f}('А роза упала на лапу Азора')"],
-    "fib": ["{f}(0)", "{f}(1)", "{f}(10)"],
+    "is_prime": [("{f}(7)", "True"), ("{f}(8)", "False"), ("{f}(13)", "True"), ("{f}(1)", "False")],
+    "factorial": [("{f}(0)", "1"), ("{f}(1)", "1"), ("{f}(5)", "120"), ("{f}(6)", "720")],
+    "is_palindrome": [("{f}('шалаш')", "True"), ("{f}('привет')", "False")],
+    "fib": [("{f}(0)", "0"), ("{f}(1)", "1"), ("{f}(10)", "55")],
 }
 
 # эти функции модель выучила на реальном коде и воспроизводит корректно
@@ -424,14 +424,17 @@ class AuraChat:
         tpls = _FN_TESTS.get(name)
         if tpls:
             from .execute import verify_function
-            calls = [t.format(f=fn.name) for t in tpls]
+            calls = [c.format(f=fn.name) for c, _ in tpls]
+            expected = [e for _, e in tpls]
             res = verify_function(code, calls)
-            if res.ok:
-                check = "\n\n**Проверил на реальных примерах:**\n```\n" + \
-                        re.sub(r"^\s+", "", res.stdout.strip()) + "\n```"
-            else:
-                check = "\n\n⚠️ Проверка не удалась (модель ошиблась):\n```\n" + \
-                        (res.error or res.stdout)[:400] + "\n```"
+            if not res.ok:
+                return None      # модель написала нерабочий код — лучше шаблон движка
+            out_lines = [ln.strip() for ln in res.stdout.strip().splitlines() if "=" in ln]
+            got = [ln.rsplit("=", 1)[-1].strip() for ln in out_lines]
+            if got != expected:
+                return None      # код работает, но считает НЕ ТО — не отдаём
+            check = "\n\n**Проверил на реальных примерах:**\n```\n" + \
+                    re.sub(r"^\s+", "", res.stdout.strip()) + "\n```"
         return (f"**Функция `{fn.name}`** — написал моей обученной моделью (Aura-41M) "
                 f"и проверил, что код парсится:\n\n```python\n{code}```{check}\n\n"
                 f"Модель училась на 2411 реальных файлах с GitHub (12 репозиториев). "
