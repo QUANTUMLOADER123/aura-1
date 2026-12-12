@@ -237,6 +237,19 @@ class AuraChat:
                         break
                 if block:
                     _inline_code = "\n".join(block)
+        # «запусти код / что выведет» — исполняем в песочнице и показываем результат
+        if re.search(r"(запусти|выполни|исполни|что выведет|что напечатает|проверь,? что работает)",
+                     user.lower()):
+            code_run = m.group(2) if (m is not None and m.re.groups >= 2) else (_inline_code or "")
+            if not code_run:
+                # код без бэктиков — берём всё после двоеточия/перевода строки
+                part = re.split(r"[:\n]", user, maxsplit=1)
+                if len(part) == 2 and re.search(r"(def |print\(|=\s)", part[1]):
+                    code_run = part[1].strip()
+            if code_run:
+                from .execute import run_python
+                res = run_python(code_run, timeout=6)
+                return ("**Запуск в песочнице**\n\n" + res.summary())
         if (m or _inline_code) and _review_ask:
             if m is not None and m.re.groups >= 2:
                 lang = (m.group(1) or "python").lower()
