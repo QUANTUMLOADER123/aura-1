@@ -19,7 +19,7 @@ from .backend import BackendError, OllamaBackend, OpenAICompatBackend
 from .cigen import try_answer as ci_answer
 from .code_master import small_talk
 from .code_master import try_answer as code_answer
-from . import practices
+from . import practices, winsdk
 from .refactor import refactor_code
 from .toolbox import ToolBox
 from .model import AuraLM
@@ -198,6 +198,10 @@ class AuraChat:
                         "и сохрани в `tests/`:\n\n```python\n" + tests + "```")
         # CI/CD, Docker, pre-commit — по реальной структуре проекта
         a = ci_answer(user)
+        if a is not None:
+            return a
+        # Windows/системные рецепты с готовым кодом
+        a = winsdk.answer(user)
         if a is not None:
             return a
         # инженерные практики: SOLID, тесты, SQL, безопасность, отладка…

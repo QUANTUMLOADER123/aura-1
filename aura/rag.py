@@ -293,6 +293,12 @@ class KnowledgeBase:
                 elif any(w in tw or tw in w for tw in title_words if len(tw) > 3 and len(w) > 4):
                     bonus += 0.9          # частичное совпадение
             scored[j] = (s + bonus, i)
+        # доменный буст: «windows» в вопросе → windows/ и winapi источники
+        if re.search(r"windows|виндоус|винде|реестр|powershell|\.exe|winapi|ntfs|winui", query, re.I):
+            for j, (s, i) in enumerate(scored):
+                src = self.chunks[i].source
+                if src.startswith("windows/"):
+                    scored[j] = (s * 1.8 + 2.0, i)
         scored.sort(reverse=True)
         # группируем по документу: берём релевантные чанки из разных файлов,
         # а «Роль PM» из того же файла, что и «Roadmap», получает буст —
