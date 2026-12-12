@@ -60,6 +60,7 @@ def main() -> int:
     ap.add_argument("--batch-size", type=int, default=None, help="переопределить batch")
     ap.add_argument("--seq-len", type=int, default=None, help="переопределить длину контекста")
     ap.add_argument("--no-eval", action="store_true", help="не считать val loss (экономит RAM)")
+    ap.add_argument("--reset-optim", action="store_true", help="не загружать состояние оптимизатора")
     ap.add_argument("--grad-accum", type=int, default=None, help="шагов накопления градиента")
     args = ap.parse_args()
 
@@ -81,6 +82,8 @@ def main() -> int:
         train_cfg.seq_len = args.seq_len
     if args.grad_accum:
         train_cfg.grad_accum = args.grad_accum
+    if args.reset_optim:
+        train_cfg.reset_optim = True
     if args.no_eval:
         train_cfg.eval_every = 0
     if args.steps:

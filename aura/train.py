@@ -72,6 +72,7 @@ class TrainCfg:
     beta2: float = 0.95
     grad_clip: float = 1.0
     grad_ckpt: bool = True
+    reset_optim: bool = False
     # лог/чекпоинты
     log_every: int = 10
     eval_every: int = 500  # 0 = отключить
@@ -130,10 +131,13 @@ def train(cfg: TrainCfg) -> AuraLM:
     if cfg.resume and Path(cfg.resume).exists():
         ck = torch.load(cfg.resume, map_location=device, weights_only=False)
         model.load_state_dict(ck["model"])
-        if "optimizer" in ck:
+        if "optimizer" in ck and not cfg.reset_optim:
             opt.load_state_dict(ck["optimizer"])
+        elif "optimizer" in ck:
+            print("[train] оптимизатор сброшен (reset_optim): чистый AdamW")
         step = ck.get("step", 0)
-        print(f"[train] resume с {cfg.resume}, шаг {step}")
+        cfg.warmup = 0          # уже прогрето: без повторного разогрева LR
+        print(f"[train] resume с {cfg.resume}, шаг {step}, warmup отключён")
 
     scaler = torch.amp.GradScaler("cuda", enabled=need_scaler)
     out_dir = Path(cfg.out_dir)
