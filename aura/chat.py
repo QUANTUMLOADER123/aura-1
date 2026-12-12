@@ -210,12 +210,18 @@ class AuraChat:
             lines = user.splitlines()
             start = None
             for i, ln in enumerate(lines):
-                if re.match(r"\s*(?:def|class|import|from|@)\s", ln):
+                if re.match(r"\s*(?:def|class|import|from|@)\s", ln) or \
+                   re.search(r"\bdef\s+\w+\s*\(", ln):
                     start = i
                     break
             if start is not None:
                 block = []
-                for ln in lines[start:]:
+                mdef = re.search(r"\b(?:def|class|import|from|@)\s", lines[start])
+                head = lines[start]
+                if mdef:
+                    head = head[mdef.start():]     # «Проверь код: def f(...)» -> «def f(...)»
+                block.append(head)
+                for ln in lines[start + 1:]:
                     if ln.strip() == "" or re.match(r"\s", ln) or re.match(
                             r"\s*(?:def|class|import|from|@|return|[\w.]+\s*[=(]|#)", ln):
                         block.append(ln)
