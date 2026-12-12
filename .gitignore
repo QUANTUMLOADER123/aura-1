@@ -3,6 +3,8 @@
 data/raw/
 data/processed/
 data/processed_raw/
+data/raw_code/
+data/processed_v2/
 knowledge/index.pkl
 corpus/
 checkpoints/

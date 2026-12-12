@@ -123,6 +123,8 @@ class BPETokenizer:
 
         heap = [(-c, p) for p, c in pair_counts.items()]
         heapq.heapify(heap)
+        import time as _time
+        _t0 = _time.time()
         target = self.vocab_size - self.num_base_tokens
         step = 0
         while step < target:
@@ -140,6 +142,10 @@ class BPETokenizer:
                       f"остановка на {self.num_base_tokens + step}", flush=True)
                 break
             pair, _ = best
+            if step % 2000 == 0 and step > 0:
+                import time as _t
+                print(f"[tokenizer] слияний: {step:,}/{target:,} | "
+                      f"{_t.time() - _t0:.0f}s | RAM-слов: {len(words):,}", flush=True)
             new_id = self.num_base_tokens + step
             self.merges[pair] = new_id
             self.ranks[pair] = step

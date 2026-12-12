@@ -144,3 +144,46 @@ def test_big_number_formatting():
 def test_float_formatting():
     out = try_answer("10/4")
     assert "2.5" in out
+
+
+# ─────────────────────────────── reasoning
+def test_reasoning_decompose():
+    from aura.reasoning import decompose
+    p = decompose("Найди сумму 5 и 7, затем умножь на 2")
+    assert p is not None and len(p.steps) == 2
+
+
+def test_reasoning_verified_calc():
+    from aura.reasoning import calculate_verified
+    r = calculate_verified("1234*5678")
+    assert r is not None and r.value == 7006652 and r.verified
+
+
+def test_reasoning_word_problem():
+    from aura.reasoning import try_reason
+    out = try_reason("В корзине было 15 яблок, добавили ещё 8, потом съели 3")
+    assert out is not None and "20" in out and "Ответ" in out
+
+
+def test_reasoning_plan():
+    from aura.reasoning import plan
+    p = plan("Добавить API для экспорта заказов")
+    assert len(p.steps) >= 5 and any("API" in s.text or "ресурс" in s.text for s in p.steps)
+
+
+def test_reasoning_critique_finds_issues():
+    from aura.reasoning import critique
+    c = critique("Как известно, это важно. ```python\nprint(1)")
+    assert c.score < 100 and "незакрытый" in " ".join(c.issues)
+
+
+def test_reasoning_review_code():
+    from aura.reasoning import review_code
+    out = review_code("def f(x, c=[]):\n  try: pass\n  except: pass\n")
+    assert "изменяемый" in out and "except" in out and "/100" in out
+
+
+def test_reasoning_review_syntax_error():
+    from aura.reasoning import review_code
+    out = review_code("def f(:\n  pass\n")
+    assert "Синтаксическая ошибка" in out

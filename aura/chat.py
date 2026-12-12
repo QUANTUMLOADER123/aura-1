@@ -19,7 +19,7 @@ from .backend import BackendError, OllamaBackend, OpenAICompatBackend
 from .cigen import try_answer as ci_answer
 from .code_master import small_talk
 from .code_master import try_answer as code_answer
-from . import practices, winsdk
+from . import practices, reasoning, winsdk
 from .refactor import refactor_code
 from .toolbox import ToolBox
 from .model import AuraLM
@@ -178,15 +178,28 @@ class AuraChat:
         # код в сообщении → статический анализ/рефакторинг
         m = re.search(r"```(\w*)\n([\s\S]+?)```", user)
         if m and re.search(r"(проверь|ошибк|баг|улучши|рефактор|review|разбери|что не так|"
-                           r"почему не работает|исправ)", user.lower()):
-            lang = m.group(1) or "python"
-            fname = {"python": "code.py", "py": "code.py", "javascript": "code.js",
-                     "js": "code.js", "typescript": "code.ts", "ts": "code.ts"}.get(lang, "code.py")
-            report = refactor_code(m.group(2), fname, write=False)
-            return f"Разобрал твой код ({lang}):\n\n" + report
+                           r"почему не работает|исправ|оцени)", user.lower()):
+            lang = (m.group(1) or "python").lower()
+            code = m.group(2)
+            report = reasoning.review_code(code, lang)
+            # для Python дополнительно структурный анализ
+            if lang in ("python", "py", ""):
+                try:
+                    report += "\n\n" + refactor_code(code, "code.py", write=False)
+                except Exception:  # noqa: BLE001
+                    pass
+            return report
         a = small_talk(user)
         if a is not None:
             return a
+        # текстовые задачи с пошаговым рассуждением
+        a = reasoning.try_reason(user)
+        if a is not None:
+            return a
+        # многосоставный вопрос → план и разбор по частям
+        if re.search(r"(составь план|как сделать|как подойти|план действий|"
+                     r"что нужно,? чтобы|с чего начать)", user.lower()):
+            return reasoning.plan(user).render()
         # код в сообщении → генерация тестов
         mtest = re.search(r"```(\w*)\n([\s\S]+?)```", user)
         if mtest and re.search(r"(напиши|сгенерируй|создай|нужны|сделай)\s+.*тест", user.lower()):
@@ -204,6 +217,9 @@ class AuraChat:
         a = winsdk.answer(user)
         if a is not None:
             return a
+        # реальные материалы с GitHub (system design, DDD, паттерны, pytest-доки…)
+        if use_kb and self._kb_is_confident(user, threshold=6.0):
+            return self._kb_answer(user)
         # инженерные практики: SOLID, тесты, SQL, безопасность, отладка…
         a = practices.answer(user)
         if a is not None:
@@ -309,7 +325,7 @@ class AuraChat:
         self.session.add("assistant", text)
         return text
 
-    def _kb_is_confident(self, user: str) -> bool:
+    def _kb_is_confident(self, user: str, threshold: float = 4.0) -> bool:
         """Есть ли в базе знаний действительно релевантный ответ (порог по BM25)."""
         if self.kb is None:
             return False
@@ -317,7 +333,7 @@ class AuraChat:
             hits = self.kb.search(user, top_k=2)
         except Exception:  # noqa: BLE001
             return False
-        return bool(hits) and hits[0][1] >= 4.0
+        return bool(hits) and hits[0][1] >= threshold
 
     def _kb_answer(self, user: str) -> str:
         """Ответ без LLM: самые релевантные фрагменты, очищенные и с источниками."""

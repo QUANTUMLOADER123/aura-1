@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -307,7 +308,8 @@ def try_answer(text: str, path: Path = ROOT) -> str | None:
     low = text.lower()
     hint_db = any(w in low for w in ("postgres", "постгрес", "postgre", "бд", "база данных"))
     hint_redis = "redis" in low or "редис" in low
-    wants_ci = any(w in low for w in ("ci", "github actions", "пайплайн", "pipeline", "workflow"))
+    wants_ci = bool(re.search(r"\bci\b|\bcd\b|github actions|пайплайн|pipeline|workflow|"
+                              r"непрерывн\w* интеграц", low))
     wants_docker = any(w in low for w in ("dockerfile", "докерфайл", "docker образ"))
     wants_compose = any(w in low for w in ("docker-compose", "docker compose", "compose.yml"))
     wants_precommit = "pre-commit" in low or "пре-коммит" in low

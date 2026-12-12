@@ -1,0 +1,324 @@
+{
+ "donnemartin-system-design-primer__readme": {
+  "repo": "donnemartin/system-design-primer",
+  "path": "README.md",
+  "topic": "Проектирование систем",
+  "license": "CC-BY-4.0",
+  "chars": 78440
+ },
+ "karanpratapsingh-system-design__readme": {
+  "repo": "karanpratapsingh/system-design",
+  "path": "README.md",
+  "topic": "System design: гайд",
+  "license": "MIT",
+  "chars": 280075
+ },
+ "sairyss-domain-driven-hexagon__readme": {
+  "repo": "Sairyss/domain-driven-hexagon",
+  "path": "README.md",
+  "topic": "DDD и гексагональная архитектура",
+  "license": "MIT",
+  "chars": 82371
+ },
+ "dovamir-awesome-design-patterns__readme": {
+  "repo": "DovAmir/awesome-design-patterns",
+  "path": "README.md",
+  "topic": "Паттерны проектирования",
+  "license": "MIT",
+  "chars": 8289
+ },
+ "faif-python-patterns__readme": {
+  "repo": "faif/python-patterns",
+  "path": "README.md",
+  "topic": "Паттерны на Python",
+  "license": "MIT",
+  "chars": 10346
+ },
+ "vinta-awesome-python__readme": {
+  "repo": "vinta/awesome-python",
+  "path": "README.md",
+  "topic": "Awesome Python",
+  "license": "CC0-1.0",
+  "chars": 57393
+ },
+ "thealgorithms-python__readme": {
+  "repo": "TheAlgorithms/Python",
+  "path": "README.md",
+  "topic": "Алгоритмы на Python",
+  "license": "MIT",
+  "chars": 751
+ },
+ "practical-tutorials-project-based-learning__readme": {
+  "repo": "practical-tutorials/project-based-learning",
+  "path": "README.md",
+  "topic": "Обучение через проекты",
+  "license": "MIT",
+  "chars": 18859
+ },
+ "pytest-dev-pytest__getting-started": {
+  "repo": "pytest-dev/pytest",
+  "path": "doc/en/getting-started.rst",
+  "topic": "pytest: быстрый старт",
+  "license": "MIT",
+  "chars": 10000
+ },
+ "pytest-dev-pytest__assert": {
+  "repo": "pytest-dev/pytest",
+  "path": "doc/en/how-to/assert.rst",
+  "topic": "pytest: assert",
+  "license": "MIT",
+  "chars": 18562
+ },
+ "pytest-dev-pytest__fixtures": {
+  "repo": "pytest-dev/pytest",
+  "path": "doc/en/how-to/fixtures.rst",
+  "topic": "pytest: фикстуры",
+  "license": "MIT",
+  "chars": 59080
+ },
+ "pytest-dev-pytest__parametrize": {
+  "repo": "pytest-dev/pytest",
+  "path": "doc/en/how-to/parametrize.rst",
+  "topic": "pytest: параметризация",
+  "license": "MIT",
+  "chars": 9649
+ },
+ "pytest-dev-pytest__monkeypatch": {
+  "repo": "pytest-dev/pytest",
+  "path": "doc/en/how-to/monkeypatch.rst",
+  "topic": "pytest: monkeypatch",
+  "license": "MIT",
+  "chars": 15835
+ },
+ "pytest-dev-pytest__skipping": {
+  "repo": "pytest-dev/pytest",
+  "path": "doc/en/how-to/skipping.rst",
+  "topic": "pytest: skip/xfail",
+  "license": "MIT",
+  "chars": 11301
+ },
+ "pallets-flask__quickstart": {
+  "repo": "pallets/flask",
+  "path": "docs/quickstart.rst",
+  "topic": "Flask: быстрый старт",
+  "license": "BSD-3-Clause",
+  "chars": 29134
+ },
+ "pallets-flask__index": {
+  "repo": "pallets/flask",
+  "path": "docs/patterns/index.rst",
+  "topic": "Flask: паттерны",
+  "license": "BSD-3-Clause",
+  "chars": 919
+ },
+ "pallets-flask__blueprints": {
+  "repo": "pallets/flask",
+  "path": "docs/blueprints.rst",
+  "topic": "Flask: blueprints",
+  "license": "BSD-3-Clause",
+  "chars": 12255
+ },
+ "tiangolo-fastapi__first-steps": {
+  "repo": "tiangolo/fastapi",
+  "path": "docs/en/docs/tutorial/first-steps.md",
+  "topic": "FastAPI: первые шаги",
+  "license": "MIT",
+  "chars": 13321
+ },
+ "tiangolo-fastapi__index": {
+  "repo": "tiangolo/fastapi",
+  "path": "docs/en/docs/tutorial/dependencies/index.md",
+  "topic": "FastAPI: зависимости",
+  "license": "MIT",
+  "chars": 9588
+ },
+ "tiangolo-fastapi__async": {
+  "repo": "tiangolo/fastapi",
+  "path": "docs/en/docs/async.md",
+  "topic": "FastAPI: async",
+  "license": "MIT",
+  "chars": 21959
+ },
+ "django-django__tutorial01": {
+  "repo": "django/django",
+  "path": "docs/intro/tutorial01.txt",
+  "topic": "Django: туториал",
+  "license": "BSD-3-Clause",
+  "chars": 10184
+ },
+ "microsoft-typescript-handbook__readme": {
+  "repo": "microsoft/TypeScript-Handbook",
+  "path": "README.md",
+  "topic": "TypeScript",
+  "license": "Apache-2.0",
+  "chars": 833
+ },
+ "goldbergyoni-nodebestpractices__readme": {
+  "repo": "goldbergyoni/nodebestpractices",
+  "path": "README.md",
+  "topic": "Node.js best practices",
+  "license": "CC-BY-SA-4.0",
+  "chars": 143206
+ },
+ "ryanmcdermott-clean-code-javascript__readme": {
+  "repo": "ryanmcdermott/clean-code-javascript",
+  "path": "README.md",
+  "topic": "Чистый код на JS",
+  "license": "MIT",
+  "chars": 53405
+ },
+ "leonardomso-33-js-concepts__readme": {
+  "repo": "leonardomso/33-js-concepts",
+  "path": "README.md",
+  "topic": "33 концепции JS",
+  "license": "MIT",
+  "chars": 13529
+ },
+ "pgvector-pgvector__readme": {
+  "repo": "pgvector/pgvector",
+  "path": "README.md",
+  "topic": "pgvector: векторный поиск",
+  "license": "PostgreSQL",
+  "chars": 35682
+ },
+ "alexeygrigorev-data-science-interviews__readme": {
+  "repo": "alexeygrigorev/data-science-interviews",
+  "path": "README.md",
+  "topic": "Вопросы по SQL/данным",
+  "license": "MIT",
+  "chars": 1474
+ },
+ "docker-docs__best-practices": {
+  "repo": "docker/docs",
+  "path": "content/manuals/build/building/best-practices.md",
+  "topic": "Docker: best practices",
+  "license": "Apache-2.0",
+  "chars": 30633
+ },
+ "bregman-arie-devops-exercises__readme": {
+  "repo": "bregman-arie/devops-exercises",
+  "path": "README.md",
+  "topic": "DevOps упражнения",
+  "license": "GPL-3.0",
+  "chars": 178692
+ },
+ "trimstray-the-book-of-secret-knowledge__readme": {
+  "repo": "trimstray/the-book-of-secret-knowledge",
+  "path": "README.md",
+  "topic": "Секретные знания системного админа",
+  "license": "MIT",
+  "chars": 200985
+ },
+ "owasp-cheatsheetseries__indexasvs": {
+  "repo": "OWASP/CheatSheetSeries",
+  "path": "IndexASVS.md",
+  "topic": "OWASP Cheat Sheets",
+  "license": "CC-BY-SA-4.0",
+  "chars": 13488
+ },
+ "cure53-dompurify__readme": {
+  "repo": "cure53/DOMPurify",
+  "path": "README.md",
+  "topic": "DOMPurify: XSS-защита",
+  "license": "MPL-2.0",
+  "chars": 39565
+ },
+ "huggingface-transformers__readme": {
+  "repo": "huggingface/transformers",
+  "path": "README.md",
+  "topic": "Transformers",
+  "license": "Apache-2.0",
+  "chars": 9064
+ },
+ "eugeneyan-applied-ml__readme": {
+  "repo": "eugeneyan/applied-ml",
+  "path": "README.md",
+  "topic": "Прикладной ML",
+  "license": "MIT",
+  "chars": 48232
+ },
+ "mlabonne-llm-course__readme": {
+  "repo": "mlabonne/llm-course",
+  "path": "README.md",
+  "topic": "Курс по LLM",
+  "license": "Apache-2.0",
+  "chars": 42405
+ },
+ "microsoft-windows-classic-samples__readme": {
+  "repo": "microsoft/Windows-classic-samples",
+  "path": "README.md",
+  "topic": "Windows samples",
+  "license": "MIT",
+  "chars": 1949
+ },
+ "dotnet-runtime__readme": {
+  "repo": "dotnet/runtime",
+  "path": "README.md",
+  "topic": ".NET runtime",
+  "license": "MIT",
+  "chars": 2989
+ },
+ "github-gitignore__readme": {
+  "repo": "github/gitignore",
+  "path": "README.md",
+  "topic": "Gitignore-шаблоны",
+  "license": "CC0-1.0",
+  "chars": 5559
+ },
+ "conventional-changelog-commitlint__readme": {
+  "repo": "conventional-changelog/commitlint",
+  "path": "README.md",
+  "topic": "Conventional Commits",
+  "license": "MIT",
+  "chars": 5601
+ },
+ "k88hudson-git-flight-rules__readme": {
+  "repo": "k88hudson/git-flight-rules",
+  "path": "README.md",
+  "topic": "Git flight rules (что делать если…)",
+  "license": "CC-BY-4.0",
+  "chars": 72312
+ },
+ "thealgorithms-javascript__readme": {
+  "repo": "TheAlgorithms/JavaScript",
+  "path": "README.md",
+  "topic": "Алгоритмы на JS",
+  "license": "MIT",
+  "chars": 2435
+ },
+ "neetcode-gh-leetcode__readme": {
+  "repo": "neetcode-gh/leetcode",
+  "path": "README.md",
+  "topic": "Решения LeetCode",
+  "license": "MIT",
+  "chars": 139913
+ },
+ "jwasham-coding-interview-university__readme": {
+  "repo": "jwasham/coding-interview-university",
+  "path": "README.md",
+  "topic": "Подготовка к интервью",
+  "license": "CC-BY-SA-4.0",
+  "chars": 82826
+ },
+ "rust-unofficial-awesome-rust__readme": {
+  "repo": "rust-unofficial/awesome-rust",
+  "path": "README.md",
+  "topic": "Awesome Rust",
+  "license": "CC0-1.0",
+  "chars": 273689
+ },
+ "avelino-awesome-go__readme": {
+  "repo": "avelino/awesome-go",
+  "path": "README.md",
+  "topic": "Awesome Go",
+  "license": "MIT",
+  "chars": 295061
+ },
+ "uber-go-guide__style": {
+  "repo": "uber-go/guide",
+  "path": "style.md",
+  "topic": "Uber Go style guide",
+  "license": "Apache-2.0",
+  "chars": 82265
+ }
+}

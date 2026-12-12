@@ -22,11 +22,21 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "processed_raw"
 
 REPOS = [
-    # (repo, branch) — небольшие популярные репозитории с чистыми лицензиями
+    # (repo, branch) — популярные репозитории с чистыми лицензиями (MIT/Apache/BSD)
     ("encode/httpx", "master"),
     ("tiangolo/typer", "master"),
     ("pallets/click", "main"),
     ("psf/requests", "main"),
+    ("pallets/flask", "main"),
+    ("encode/starlette", "master"),
+    ("psf/black", "main"),
+    ("python-requests/requests", "main"),
+    ("expressjs/express", "master"),
+    ("sindresorhus/got", "main"),
+    ("axios/axios", "v1.x"),
+    ("gin-gonic/gin", "master"),
+    ("spf13/cobra", "main"),
+    ("sqlalchemy/sqlalchemy", "main"),
 ]
 
 
@@ -37,7 +47,7 @@ def clone(repo: str, branch: str) -> int:
     print(f"[code] клонирую {repo}")
     try:
         subprocess.run(
-            ["git", "clone", "--depth", "1", "--branch", branch",
+            ["git", "clone", "--depth", "1", "--branch", branch,
              "--filter=blob:none", f"https://github.com/{repo}.git", str(dst)],
             check=True, capture_output=True, timeout=600,
         )
@@ -49,7 +59,7 @@ def clone(repo: str, branch: str) -> int:
     for f in sorted(dst.rglob("*")):
         if not f.is_file() or f.suffix not in exts:
             continue
-        if any(p in f.parts for p in (".git", "node_modules", "tests", "docs")):
+        if any(p in f.parts for p in (".git", "node_modules", "docs", "build", "dist", ".github")):
             continue
         try:
             t = f.read_text(encoding="utf-8", errors="replace")
