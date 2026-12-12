@@ -266,3 +266,57 @@ python scripts/train.py --config configs/aura-150m.json    # 149M
 Память (веса + градиенты + AdamW8bit): 150M — 1.50 ГБ, 250M — 2.53 ГБ.
 С gradient checkpointing и микро-батчем 1–2 влезает в 6 ГБ VRAM и 32 ГБ RAM.
 Подробные результаты прогонов — в `TRAINING_RESULTS.md`.
+
+## Фаза 3: инструменты GitHub, генерация тестов и CI
+
+### Каталог из 414 инструментов (реальные данные GitHub API)
+
+`data/tools_catalog.json` + `knowledge/devtools/*.md` — собраны скриптом
+`scripts/fetch_github_tools.py`: звёзды, язык, лицензия, дата последнего пуша,
+темы, ссылки. 11 категорий: testing, linting, CI/CD, backend, frontend,
+databases, devops, AI/ML, observability, security, CLI.
+
+```bash
+python scripts/fetch_github_tools.py      # обновить каталог (≈5 мин)
+aura tools --query "какие линтеры для JS"
+aura tools --category testing --lang python --top 10
+```
+
+В чате работают запросы:
+
+| Запрос | Что ответит |
+|---|---|
+| «какие библиотеки для тестирования в Python?» | подборка по задаче + языку с ★ |
+| «что лучше: pytest или unittest?» | сравнение по фактам (звёзды, лицензия, дата) |
+| «расскажи про ruff» | карточка: ссылка, лицензия, темы |
+| «посоветуй линтер для JS» | топ с рекомендацией |
+
+### Генератор тестов (pytest + Hypothesis)
+
+```bash
+aura tests path/to/module.py -o tests/test_module.py
+```
+
+Анализирует AST: дымовые тесты, проверки исключений, граничные значения,
+пустые коллекции, property-based тест Hypothesis для числовых функций.
+Пример: на `calc.py` (4 функции) генерирует **13 тестов — все проходят**.
+
+В чате: «сгенерируй тесты» + блок кода ```.
+
+### Генератор CI/Docker
+
+```bash
+aura ci --path . --write
+```
+
+Определяет стек по `pyproject.toml`/`package.json`/`go.mod` и зависимостям
+и пишет `.github/workflows/ci.yml` (линт, матрица Python/Node, кэш, порог
+покрытия), `Dockerfile` (non-root, healthcheck), `docker-compose.yml`
+(app + Postgres + Redis с healthcheck), `.pre-commit-config.yaml`, `.gitignore`.
+
+В чате: «напиши CI», «дай Dockerfile», «docker-compose с постгресом».
+
+### Тесты проекта
+
+`python -m pytest tests/ -q` → **23 passed** (включая toolbox, testgen, cigen,
+математику и защиту от ложных срабатываний).

@@ -70,9 +70,58 @@ def cmd_search(args) -> None:
         print(ch.text[:800])
 
 
+def cmd_tools(args) -> None:
+    from .toolbox import ToolBox
+    tb = ToolBox()
+    if args.query:
+        out = tb.try_answer(args.query)
+        print(out or "не нашёл — уточни категорию или название инструмента")
+    elif args.category:
+        print(tb.list_category(args.category, args.lang, top=args.top) or "нет такой категории")
+    else:
+        print("Категории и количество инструментов:")
+        for k, v in tb.catalog.items():
+            print(f"  {k:15s} {len(v):3d}")
+        print("\nПример: aura tools --query 'какие линтеры для JS' --lang javascript")
+
+
+def cmd_tests(args) -> None:
+    from pathlib import Path
+    from .testgen import gen_tests
+    p = Path(args.file)
+    code = gen_tests(p.read_text(encoding="utf-8"), p.stem)
+    out = Path(args.out or p.with_name(f"test_{p.stem}.py"))
+    out.write_text(code, encoding="utf-8")
+    print(f"Тесты записаны: {out}\n")
+    print(code)
+
+
+def cmd_ci(args) -> None:
+    import sys as _sys
+    from . import cigen
+    _sys.exit(cigen.main(["--path", args.path] + (["--write"] if args.write else [])))
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="aura", description="Aura — локальный ИИ-ассистент")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    tp = sub.add_parser("tools", help="каталог инструментов разработки (GitHub)")
+    tp.add_argument("--query", default=None)
+    tp.add_argument("--category", default=None)
+    tp.add_argument("--lang", default=None)
+    tp.add_argument("--top", type=int, default=12)
+    tp.set_defaults(func=cmd_tools)
+
+    tg = sub.add_parser("tests", help="сгенерировать pytest-тесты")
+    tg.add_argument("file")
+    tg.add_argument("-o", "--out", default=None)
+    tg.set_defaults(func=cmd_tests)
+
+    ci = sub.add_parser("ci", help="сгенерировать CI/Docker")
+    ci.add_argument("--path", default=".")
+    ci.add_argument("--write", action="store_true")
+    ci.set_defaults(func=cmd_ci)
 
     for name, fn in [("chat", cmd_chat), ("ask", cmd_ask), ("search", cmd_search)]:
         sp = sub.add_parser(name)

@@ -16,9 +16,11 @@ from pathlib import Path
 import torch
 
 from .backend import BackendError, OllamaBackend, OpenAICompatBackend
+from .cigen import try_answer as ci_answer
 from .code_master import small_talk
 from .code_master import try_answer as code_answer
 from .refactor import refactor_code
+from .toolbox import ToolBox
 from .model import AuraLM
 from .rag import KnowledgeBase
 from .tokenizer import BPETokenizer
@@ -84,6 +86,7 @@ class AuraChat:
         self.session = ChatSession()
         self.persona = SYSTEM_PERSONA
         # гибридный режим: локальная LLM через Ollama (Qwen2.5-Coder-7B и др.)
+        self.toolbox = ToolBox()
         self.backend = None
         self.backend_name = None
         self._init_backend(root)
@@ -181,6 +184,23 @@ class AuraChat:
             report = refactor_code(m.group(2), fname, write=False)
             return f"Разобрал твой код ({lang}):\n\n" + report
         a = small_talk(user)
+        if a is not None:
+            return a
+        # код в сообщении → генерация тестов
+        mtest = re.search(r"```(\w*)\n([\s\S]+?)```", user)
+        if mtest and re.search(r"(напиши|сгенерируй|создай|нужны|сделай)\s+.*тест", user.lower()):
+            from .testgen import gen_tests
+            lang = (mtest.group(1) or "python").lower()
+            if lang in ("python", "py", ""):
+                tests = gen_tests(mtest.group(2), module_name="module")
+                return ("Сгенерировал pytest-тесты по твоему коду. Проверь ожидания (TODO) "
+                        "и сохрани в `tests/`:\n\n```python\n" + tests + "```")
+        # CI/CD, Docker, pre-commit — по реальной структуре проекта
+        a = ci_answer(user)
+        if a is not None:
+            return a
+        # инструменты разработки из каталога GitHub
+        a = self.toolbox.try_answer(user)
         if a is not None:
             return a
         a = maybe_run_tools(user)
