@@ -317,6 +317,24 @@ SQL_PATTERNS = [
 
 CODE_PATTERNS += [
     # ─────────────────────────────────────── базовые функции (частые задачи)
+    (re.compile(r"fizz.?buzz", re.I), "FizzBuzz",
+     """def fizzbuzz(n: int) -> list[str]:
+    out = []
+    for i in range(1, n + 1):
+        if i % 15 == 0:
+            out.append("FizzBuzz")
+        elif i % 3 == 0:
+            out.append("Fizz")
+        elif i % 5 == 0:
+            out.append("Buzz")
+        else:
+            out.append(str(i))
+    return out""",
+     "Кратно 15 → FizzBuzz, кратно 3 → Fizz, кратно 5 → Buzz. Проверка 15 раньше 3 и 5."),
+    (re.compile(r"чётн\w*|четн\w*|even\b|нечётн|нечетн", re.I), "Проверка чётности",
+     """def is_even(n: int) -> bool:
+    return n % 2 == 0""",
+     "Остаток от деления на 2: 0 — чётное. Для нечётного — `n % 2 == 1`."),
     (re.compile(r"прост\w+ числ|is_prime|проверк\w* прост", re.I), "Проверка простого числа",
      """def is_prime(n: int) -> bool:
     if n < 2:

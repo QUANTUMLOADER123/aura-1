@@ -87,6 +87,8 @@ _TASK_FN_NAMES = [
     (re.compile(r"уникальн|unique"), "unique_items"),
     (re.compile(r"бинарн\w* поиск|binary.search"), "binary_search"),
     (re.compile(r"пузырьк|bubble"), "bubble_sort"),
+    (re.compile(r"чётн\w*|even\b"), "is_even"),
+    (re.compile(r"сумм\w* (?:чисел|элементов|списка)|sum.*list"), "sum_list"),
 ]
 
 # тесты: (вызов, ожидаемый результат). Неверный результат = модель не справилась.
@@ -96,10 +98,20 @@ _FN_TESTS = {
     "is_palindrome": [("{f}('шалаш')", "True"), ("{f}('привет')", "False")],
     "fib": [("{f}(0)", "0"), ("{f}(1)", "1"), ("{f}(10)", "55")],
     "gcd": [("{f}(12, 8)", "4"), ("{f}(17, 5)", "1"), ("{f}(100, 75)", "25")],
+    "is_even": [("{f}(4)", "True"), ("{f}(7)", "False")],
+    "reverse_string": [("{f}('abc')", "'cba'"), ("{f}('Aura')", "'aruA'")],
+    "sum_digits": [("{f}(123)", "6"), ("{f}(9999)", "36")],
+}
+
+# Как проверить сгенерированную функцию для имени: (аргументы, ожидаемый тип проверки)
+_FN_ARGS = {
+    "is_prime": "n", "factorial": "n", "is_palindrome": "s", "fib": "n", "gcd": "a, b",
+    "is_even": "n", "reverse_string": "s", "sum_digits": "n",
 }
 
 # эти функции модель выучила на реальном коде и воспроизводит корректно
-_MODEL_READY_FNS = {"is_prime", "factorial", "is_palindrome", "fib", "gcd"}
+_MODEL_READY_FNS = {"is_prime", "factorial", "is_palindrome", "fib", "gcd",
+                    "is_even", "reverse_string", "sum_digits"}
 
 class AuraChat:
     def __init__(self, checkpoint: str | None = None, tokenizer_path: str | None = None,
@@ -315,9 +327,9 @@ class AuraChat:
             self.session.add("assistant", out)
             return out
         # «напиши/реализуй функцию X» — точный шаблон движка (30 проверенных функций)
-        if re.search(r"(напиши|реализуй|сгенерируй|покажи|создай)\s+(?:мне\s+)?"
+        if re.search(r"(напиши|написать|реализуй|сгенерируй|покажи|создай)\s+(?:мне\s+)?"
                      r"(?:функци\w*|класс|метод|скрипт|код|алгоритм|реверс\w*|сортировк\w*|"
-                     r"поиск\w*|подсч[её]т\w*|проверк\w*|сумм\w*|пересечен\w*|объединен\w*)", user.lower()):
+                     r"поиск\w*|подсч[её]т\w*|проверк\w*|сумм\w*|пересечен\w*|объединен\w*|чётн\w*|четн\w*|нечётн\w*|нечетн\w*|реверс\w*)", user.lower()):
             a = code_answer(user)
             if a is not None:
                 self.session.add("user", user)
@@ -397,10 +409,7 @@ class AuraChat:
                 name = mname.group(1)
         if name not in _MODEL_READY_FNS:
             return None   # неизвестную функцию модель придумывает — лучше шаблон движка
-        arg = "s" if name in ("reverse_string", "is_palindrome", "count_vowels", "word_lengths") else \
-              ("a, b" if name == "gcd" else
-               ("lst" if name in ("sort_list", "find_max", "find_min", "unique_items", "bubble_sort",
-                                  "binary_search") else "n"))
+        arg = _FN_ARGS.get(name, "n")
         prompt = f"def {name}({arg}):"
         ids = self.tokenizer.encode(prompt, allow_special=False)
         ids = ids[-(self.model.cfg.max_seq_len - 300):]
