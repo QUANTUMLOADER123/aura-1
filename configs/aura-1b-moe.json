@@ -1,0 +1,15 @@
+{
+  "arch": "moe",
+  "vocab_size": 16384,
+  "d_model": 1024,
+  "n_layer": 16,
+  "n_head": 16,
+  "n_kv_head": 4,
+  "d_head": 64,
+  "n_experts": 32,
+  "n_experts_per_tok": 2,
+  "expert_dim": 560,
+  "shared_dim": 1024,
+  "max_seq_len": 512,
+  "note": "1.007B параметров всего, ~181M активных на токен. fp16: 2.0 ГБ. Dense-эквивалент по скорости == 0.18B, по памяти == 2 ГБ. На 2 ядрах: 13.6 ток/с генерация."
+}

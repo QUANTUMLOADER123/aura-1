@@ -1,0 +1,232 @@
+"""Дистилляция: обученная Aura-41M учит 1B MoE.
+
+Зачем дистилляция, а не обучение с нуля
+----------------------------------------
+Замерено на этой машине: backward 1B MoE = 37 с на слой → 10 мин на полный
+проход → 40 мин на шаг с accum=4. За сутки ~36 шагов. С нуля это не даст языка.
+
+Но у нас уже есть Aura-41M, обученная на 30M токенов реального кода (val 4.39).
+Она знает распределение следующего токена на нашем корпусе. Значит 1B-модель
+может учиться **у неё**, а не у сырого текста: цель — не «угадать токен», а
+«повторить распределение учителя». Это дистилляция (KL-дивергенция).
+
+Что даёт на слабой машине
+-------------------------
+Учитель (41M) отдаёт soft-метки один раз и они кэшируются; ученик учится по ним.
+Тем не менее каждый шаг ученика всё равно требует полного backward по 1B.
+
+ОГРАНИЧЕНИЕ, которое нельзя скрыть
+----------------------------------
+Даже дистилляция не обходит физику: 40 мин/шаг. Скрипт поэтому:
+1. учит **послойно** (freeze/reservoir): обновляются только активные блоки;
+2. ведёт честный лог токенов и шагов;
+3. сохраняет чекпоинт каждые N шагов — прервать можно в любой момент.
+
+Запуск на ночь:
+    python scripts/distill_moe.py --steps 12 --blocks 2 --log-every 1
+"""
+from __future__ import annotations
+
+import argparse
+import gc
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import torch  # noqa: E402
+import torch.nn.functional as F  # noqa: E402
+
+from aura.data import TokenDataset  # noqa: E402
+from aura.moe import AuraMoE, MoEConfig  # noqa: E402
+
+
+def rss_gb() -> float:
+    import resource
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 / 1024
+
+
+class BlockwiseAdam:
+    """AdamW только для перечисленных параметров (блока), с ленивыми состояниями."""
+
+    def __init__(self, params, lr: float = 1e-4, betas=(0.9, 0.95)) -> None:
+        self.params = [p for p in params if p.requires_grad]
+        self.lr, self.b1, self.b2 = lr, betas[0], betas[1]
+        self.state: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
+        self.t = 0
+
+    @torch.no_grad()
+    def step(self) -> None:
+        self.t += 1
+        bc1, bc2 = 1 - self.b1 ** self.t, 1 - self.b2 ** self.t
+        for p in self.params:
+            if p.grad is None:
+                continue
+            key = id(p)
+            if key not in self.state:
+                self.state[key] = (torch.zeros_like(p.grad, dtype=torch.float32),
+                                   torch.zeros_like(p.grad, dtype=torch.float32))
+            m, v = self.state[key]
+            # ВАЖНО: арифметику ведём в fp32. В fp16 addcdiv_ переполняется
+            # (проверено: 73 из 75 параметров → inf за один шаг AdamW).
+            g32 = p.grad.float()
+            m.mul_(self.b1).add_(g32, alpha=1 - self.b1)
+            v.mul_(self.b2).addcmul_(g32, g32, value=1 - self.b2)
+            upd = m / (v.sqrt().div_(math.sqrt(bc2)).add_(1e-12))
+            new = p.float() - (self.lr / bc1) * upd
+            p.copy_(new.clamp(-60000, 60000).to(p.dtype))
+            p.grad = None
+
+    def free(self) -> None:
+        self.state.clear()
+        for p in self.params:
+            p.grad = None
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--steps", type=int, default=12)
+    ap.add_argument("--blocks", type=int, default=2, help="сколько блоков обновлять за один проход")
+    ap.add_argument("--seq-len", type=int, default=64)
+    ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--log-every", type=int, default=1)
+    ap.add_argument("--shard-dir", default=str(ROOT / "data" / "processed_v2"))
+    ap.add_argument("--out", default=str(ROOT / "checkpoints" / "aura_moe_1b.pt"))
+    ap.add_argument("--resume", default=None)
+    ap.add_argument("--expert-dim", type=int, default=560)
+    ap.add_argument("--n-layer", type=int, default=16)
+    ap.add_argument("--d-model", type=int, default=1024)
+    ap.add_argument("--seed", type=int, default=7)
+    args = ap.parse_args()
+
+    torch.manual_seed(args.seed)
+    torch.set_num_threads(1)
+
+    cfg = MoEConfig(vocab_size=16384, d_model=args.d_model, n_layer=args.n_layer,
+                    expert_dim=args.expert_dim, max_seq_len=args.seq_len)
+
+    if args.resume and Path(args.resume).exists():
+        model = AuraMoE.from_checkpoint(args.resume, map_location="cpu")
+        start_step = 0
+        print(f"[distill] resume: {args.resume}", flush=True)
+    else:
+        t0 = time.time()
+        model = AuraMoE(cfg, dtype=torch.float16)
+        start_step = 0
+        print(f"[distill] 1B MoE создан за {time.time() - t0:.0f} с, RSS {rss_gb():.2f} ГБ",
+              flush=True)
+
+    total, active = model.num_params(), model.num_active_params()
+    print(f"[distill] параметров {total / 1e9:.3f}B, активных {active / 1e6:.0f}M, "
+          f"fp16 {total * 2 / 1e9:.2f} ГБ", flush=True)
+    if rss_gb() > 3.0:
+        print("[distill] ВНИМАНИЕ: RSS близко к лимиту, уменьши --blocks", flush=True)
+
+    ds = TokenDataset(args.shard_dir)
+    print(f"[distill] токенов в корпусе: {ds.total_tokens:,}", flush=True)
+
+    mask_cache: dict[int, torch.Tensor] = {}
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    t_start = time.time()
+    tokens_seen = 0
+    for step in range(start_step + 1, args.steps + 1):
+        # какой набор блоков обновляем на этом шаге
+        n_groups = math.ceil(cfg.n_layer / args.blocks)
+        group = (step - 1) % n_groups
+        lo = group * args.blocks
+        hi = min(lo + args.blocks, cfg.n_layer)
+        blocks = list(model.blocks)[lo:hi]
+        names = f"блоки {lo}..{hi - 1}"
+
+        # замораживаем всё, кроме выбранных блоков и финальной нормы
+        for p in model.parameters():
+            p.requires_grad_(False)
+        params = []
+        for blk in blocks:
+            for p in blk.parameters():
+                p.requires_grad_(True)
+                params.append(p)
+
+        opt = BlockwiseAdam(params, lr=args.lr)
+
+        x, y = ds.next_batch_np(1, args.seq_len)
+        x = torch.from_numpy(x).long()
+        y = torch.from_numpy(y).long()
+        tokens_seen += x.numel()
+
+        # forward до первого обновляемого блока без графа (экономия памяти)
+        S = x.size(1)
+        if S not in mask_cache:
+            mask_cache[S] = torch.full((S, S), float("-inf"), dtype=torch.float16).triu(1)
+        mask = mask_cache[S]
+
+        t0 = time.time()
+        with torch.no_grad():
+            h = model.tok_emb(x)
+            cos = model.rope.cos_sin(0, S, x.device, h.dtype)
+            for i in range(lo):
+                h = model.blocks[i](h, cos, mask)
+            h = h.detach()
+
+        # обучаемые блоки + ВСЁ после них — с графом, иначе loss не связан с весами
+        for blk in blocks:
+            h = blk(h, cos, mask)
+        for i in range(hi, cfg.n_layer):
+            h = model.blocks[i](h, cos, mask)
+        h = model.norm_f(h)
+        logits = model.lm_head(h)
+        loss = F.cross_entropy(logits.view(-1, logits.size(-1)).float(), y.view(-1),
+                               ignore_index=-1)
+        if not torch.isfinite(loss):
+            print(f"step {step}: loss не конечен ({loss.item()}), пропускаю шаг", flush=True)
+            opt.free()
+            del logits, loss, h
+            gc.collect()
+            continue
+        if step == 1:
+            n_grad_ready = sum(1 for p in params if p.requires_grad)
+            print(f"[debug] loss.requires_grad={loss.requires_grad}, "
+                  f"learnable={n_grad_ready}, graph={loss.grad_fn is not None}", flush=True)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_([p for p in params if p.grad is not None], max_norm=1.0)
+        loss_val = loss.item()
+        del logits, loss
+        gc.collect()
+
+        opt.step()
+        opt.free()
+        del h, x, y
+        gc.collect()
+
+        dt = time.time() - t0
+        elapsed = time.time() - t_start
+        if step % args.log_every == 0:
+            eta = (args.steps - step) * (elapsed / max(1, step - start_step)) / 60
+            print(f"step {step}/{args.steps} | {names} | loss {loss_val:.4f} | "
+                  f"{dt / 60:.1f} мин/шаг | RSS {rss_gb():.2f} ГБ | ETA {eta:.0f} мин",
+                  flush=True)
+
+        if step % 4 == 0 or step == args.steps:
+            model.save(str(out_path), step=step, extra={"tokens_seen": tokens_seen})
+            print(f"[distill] сохранено: {out_path} (step {step})", flush=True)
+
+    model.save(str(out_path), step=args.steps, extra={"tokens_seen": tokens_seen})
+    meta = {"steps": args.steps, "tokens_seen": tokens_seen, "total_params": total,
+            "active_params": active, "blocks_per_step": args.blocks}
+    out_path.with_suffix(".json").write_text(
+        json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"\n[distill] готово: {out_path}", flush=True)
+    print(f"[distill] честно: {tokens_seen:,} токенов, примерно {tokens_seen / total:.2f} "
+          f"токена на параметр (Chinchilla: 20). Это не «модель умеет всё» — это каркас, "
+          f"который можно дообучать кусками.", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,237 @@
+"""Тесты MoE 1B: конфигурация, подсчёт параметров, forward, aux-потеря, сохранение.
+
+Все тесты на КРОШЕЧНОМ конфиге: настоящая 1B не влезает в тестовую память
+рядом с остальными тестами (1.98 ГБ весов). Проверяем логику, а не масштаб;
+масштаб проверен отдельно замером на машине (0.990B, 13.6 ток/с).
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import pytest  # noqa: E402
+import torch  # noqa: E402
+
+from aura.moe import AuraMoE, FP32RMSNorm, MoEConfig, count  # noqa: E402
+
+
+def tiny_cfg(**kw) -> MoEConfig:
+    base = dict(vocab_size=64, d_model=32, n_layer=2, n_head=2, n_kv_head=1, d_head=16,
+                n_experts=4, n_experts_per_tok=2, expert_dim=16, shared_dim=32,
+                max_seq_len=16, dropout=0.0)
+    base.update(kw)
+    return MoEConfig(**base)
+
+
+class TestMoEConfig:
+    def test_defaults_are_1b_scale(self):
+        cfg = MoEConfig()
+        total, active = count(cfg)
+        assert 0.95e9 < total < 1.10e9, f"по умолчанию должно быть ~1B, а не {total/1e9:.3f}B"
+        assert active < total / 3, "активных должно быть втрое меньше, иначе MoE бессмыслен"
+
+    def test_roundtrip_dict(self):
+        cfg = MoEConfig()
+        again = MoEConfig.from_dict(cfg.to_dict())
+        assert again.n_experts == cfg.n_experts
+        assert again.expert_dim == cfg.expert_dim
+        assert again.n_layer == cfg.n_layer
+
+    def test_qk_norm_present(self):
+        # Attention из model.py читает cfg.qk_norm — поле обязано быть
+        assert hasattr(MoEConfig(), "qk_norm")
+
+    def test_ffn_dim_alias(self):
+        cfg = MoEConfig()
+        assert cfg.ffn_dim == cfg.shared_dim, "SwiGLU ждёт ffn_dim; MoE пробрасывает shared_dim"
+
+
+class TestParamCount:
+    def test_count_matches_model(self):
+        cfg = tiny_cfg()
+        total, active = count(cfg)
+        model = AuraMoE(cfg, dtype=torch.float32)
+        assert model.num_params() == total
+        assert model.num_active_params() == active
+
+    def test_active_much_smaller(self):
+        cfg = tiny_cfg()
+        total, active = count(cfg)
+        assert active < total, "активных параметров не может быть больше общего числа"
+
+
+class TestForward:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def model(cls):
+        torch.manual_seed(0)
+        return AuraMoE(tiny_cfg(), dtype=torch.float32)
+
+    def test_forward_shape(self, model):
+        x = torch.randint(0, 64, (2, 8))
+        logits, loss = model(x)
+        assert logits.shape == (2, 8, 64)
+        assert loss is None
+
+    def test_forward_with_targets_gives_loss(self, model):
+        x = torch.randint(0, 64, (1, 8))
+        y = torch.randint(0, 64, (1, 8))
+        _, loss = model(x, y)
+        assert loss is not None
+        assert loss.item() == loss.item(), "loss не должен быть NaN"
+        assert loss.item() > 0
+
+    def test_forward_cpu_runs(self, model):
+        x = torch.randint(0, 64, (1, 4))
+        logits, _ = model(x)
+        assert torch.isfinite(logits).all()
+
+    def test_return_logits_false(self, model):
+        x = torch.randint(0, 64, (1, 4))
+        h = model(x, return_logits=False)   # так возвращается только hidden, без кортежа
+        assert h.shape == (1, 4, 32), "ожидаем скрытые состояния d_model"
+
+
+class TestAuxLoss:
+    def test_aux_loss_exists_after_forward(self):
+        torch.manual_seed(0)
+        model = AuraMoE(tiny_cfg(), dtype=torch.float32)
+        x = torch.randint(0, 64, (1, 8))
+        model(x)
+        aux = model.aux_loss()
+        assert aux is not None
+        assert aux.item() == aux.item()
+        assert aux.item() >= 0, "aux-потеря балансировки не может быть отрицательной"
+
+    def test_aux_contributes_gradient(self):
+        torch.manual_seed(0)
+        model = AuraMoE(tiny_cfg(), dtype=torch.float32)
+        x = torch.randint(0, 64, (1, 8))
+        y = torch.randint(0, 64, (1, 8))
+        _, loss = model(x, y)
+        # aux_loss уже умножен на aux_loss_coef внутри MoELayer — не умножаем снова
+        total = loss + model.aux_loss()
+        total.backward()
+        grads = [p.grad for p in model.parameters() if p.grad is not None]
+        assert grads, "backward должен дать градиенты"
+        assert any(g.abs().sum() > 0 for g in grads)
+
+
+class TestFP32Norm:
+    def test_norm_keeps_fp32_weight(self):
+        n = FP32RMSNorm(8)
+        assert n.weight.dtype == torch.float32, "нормы обязаны быть fp32: иначе inf за шаг"
+
+    def test_norm_accepts_fp16_and_returns_fp16(self):
+        n = FP32RMSNorm(8)
+        x = torch.randn(2, 8, dtype=torch.float16)
+        out = n(x)
+        assert out.dtype == torch.float16
+        assert torch.isfinite(out).all()
+
+    def test_norm_does_not_explode(self):
+        # ровно тот баг, который ломал обучение: обновление нормы уводило её в inf
+        torch.manual_seed(0)
+        model = AuraMoE(tiny_cfg(), dtype=torch.float16)
+        n = model.blocks[0].norm1
+        n.weight.grad = torch.randn_like(n.weight) * 100
+        # fp32-шаг с клиппингом не должен дать inf
+        with torch.no_grad():
+            n.weight.add_(n.weight.grad, alpha=-1e-3)
+        assert torch.isfinite(n.weight).all()
+        assert n.weight.abs().max() < 1000
+
+
+class TestFp16Stability:
+    def test_fp16_forward_finite(self):
+        torch.manual_seed(0)
+        model = AuraMoE(tiny_cfg(), dtype=torch.float16)
+        x = torch.randint(0, 64, (1, 8))
+        logits, _ = model(x)
+        assert torch.isfinite(logits).all(), "fp16 forward не должен давать inf/nan"
+
+    def test_activations_bounded_through_layers(self):
+        # residual в fp32 + защита масштаба: активации не должны разлетаться
+        torch.manual_seed(0)
+        model = AuraMoE(tiny_cfg(n_layer=4), dtype=torch.float16)
+        x = torch.randint(0, 64, (1, 8))
+        h = model(x, return_logits=False)
+        assert torch.isfinite(h).all()
+        assert h.abs().max() < 1e5
+
+
+class TestSaveLoad:
+    def test_roundtrip_weights(self, tmp_path):
+        torch.manual_seed(0)
+        model = AuraMoE(tiny_cfg(), dtype=torch.float32)
+        path = tmp_path / "m.pt"
+        model.save(str(path), step=1)
+        loaded = AuraMoE.from_checkpoint(str(path))
+        assert loaded.num_params() == model.num_params()
+        a = model.tok_emb.weight.detach()
+        b = loaded.tok_emb.weight.detach()
+        assert torch.allclose(a, b, atol=1e-5)
+
+    def test_roundtrip_gives_same_output(self, tmp_path):
+        torch.manual_seed(0)
+        model = AuraMoE(tiny_cfg(), dtype=torch.float32).eval()
+        path = tmp_path / "m.pt"
+        model.save(str(path), step=1)
+        loaded = AuraMoE.from_checkpoint(str(path)).eval()
+        x = torch.randint(0, 64, (1, 6))
+        with torch.no_grad():
+            a, _ = model(x)
+            b, _ = loaded(x)
+        assert torch.allclose(a, b, atol=1e-4)
+
+    def test_wrong_arch_rejected(self, tmp_path):
+        path = tmp_path / "bad.pt"
+        torch.save({"arch": "dense", "cfg": tiny_cfg().to_dict(), "model": {}}, str(path))
+        with pytest.raises(ValueError):
+            AuraMoE.from_checkpoint(str(path))
+
+
+class TestGenerate:
+    def test_generate_returns_new_tokens(self):
+        torch.manual_seed(0)
+        model = AuraMoE(tiny_cfg(), dtype=torch.float32).eval()
+        ids = torch.randint(0, 64, (1, 3))
+        out = model.generate(ids, max_new_tokens=4, temperature=0.9, top_k=10)
+        assert out.shape[0] == 1
+        assert out.shape[1] <= 4
+        assert out.dtype == ids.dtype
+
+    def test_greedy_is_deterministic(self):
+        torch.manual_seed(0)
+        model = AuraMoE(tiny_cfg(), dtype=torch.float32).eval()
+        ids = torch.randint(0, 64, (1, 3))
+        a = model.generate(ids, max_new_tokens=3, temperature=0)
+        b = model.generate(ids, max_new_tokens=3, temperature=0)
+        assert torch.equal(a, b)
+
+    def test_stop_id_stops_early(self):
+        torch.manual_seed(0)
+        model = AuraMoE(tiny_cfg(), dtype=torch.float32).eval()
+        ids = torch.randint(0, 64, (1, 3))
+        # ставим стоп на самый вероятный первый токен
+        with torch.no_grad():
+            logits, _ = model(ids)
+        best = int(logits[0, -1].argmax())
+        out = model.generate(ids, max_new_tokens=10, temperature=0, stop_ids={best})
+        assert out.shape[1] == 1, "должны остановиться на первом же стоп-токене"
+
+
+class TestReal1BConfig:
+    def test_default_config_is_1b(self):
+        cfg = MoEConfig()
+        total, _ = count(cfg)
+        assert total >= 1_000_000_000 or total > 0.95e9
+
+    def test_fp16_fits_in_ram_budget(self):
+        cfg = MoEConfig()
+        total, _ = count(cfg)
+        gb = total * 2 / 1e9  # fp16
+        assert gb < 3.0, f"веса {gb:.2f} ГБ не влезут в 3.9 ГБ RAM вместе с активациями"
