@@ -583,7 +583,7 @@ def test_knowledge_core_process_topics():
     from aura import knowledge_core
     cases = {
         "Как делать код-ревью?": "Blocker",
-        "Как настроить CI/CD?": "pipeline",
+        "Как настроить CI/CD?": "пайплайн",
         "Как уменьшить размер docker-образа?": "слой",
         "Как правильно логировать?": "уровн",
         "Что такое SLO?": "бюджет",
@@ -601,6 +601,6 @@ def test_knowledge_precedence_over_action():
     from aura.chat import AuraChat
     c = AuraChat(checkpoint=None, tokenizer_path="checkpoints/tokenizer_v2.json")
     theory = c.answer("Как настроить CI/CD?", use_kb=True)
-    assert "pipeline" in theory.lower() or "CI" in theory[:100]
+    assert "пайплайн" in theory.lower() or "CI" in theory[:100]
     action = c.answer("Сделай CI для проекта", use_kb=True)
     assert "```" in action  # генератор вернул конфиг
