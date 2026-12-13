@@ -317,6 +317,73 @@ SQL_PATTERNS = [
 
 CODE_PATTERNS += [
     # ─────────────────────────────────────── базовые функции (частые задачи)
+    (re.compile(r"чтени\w* файл|read_file|читать файл", re.I), "Чтение файла",
+     """from pathlib import Path
+
+
+def read_file(path: str) -> str:
+    return Path(path).read_text(encoding="utf-8")""",
+     "`Path.read_text` закрывает файл сам, кодировку задаём явно — иначе на Windows ломается кириллица."),
+    (re.compile(r"запис\w* в файл|write_file|сохранить.*файл", re.I), "Запись файла",
+     """from pathlib import Path
+
+
+def write_file(path: str, text: str) -> None:
+    Path(path).write_text(text, encoding="utf-8")""",
+     "Кодировка utf-8 обязательна. Для дозаписи — режим `'a'` через `open`."),
+    (re.compile(r"e-?mail|почт\w*", re.I), "Проверка email",
+     """import re
+
+EMAIL_RX = re.compile(r"^[\w.+-]+@[\w-]+\.[\w.-]+$")
+
+
+def is_valid_email(s: str) -> bool:
+    return bool(EMAIL_RX.match(s))""",
+     "Простая проверка: локальная часть, @, домен, точка. Полную валидацию даёт только отправка письма."),
+    (re.compile(r"скоб|bracket|balanced", re.I), "Проверка скобок",
+     """def is_balanced(s: str) -> bool:
+    pairs = {")": "(", "]": "[", "}": "{"}
+    stack = []
+    for ch in s:
+        if ch in "([{":
+            stack.append(ch)
+        elif ch in pairs:
+            if not stack or stack.pop() != pairs[ch]:
+                return False
+    return not stack""",
+     "Стек: открывающие кладём, закрывающие сверяем с вершиной. В конце стек должен быть пуст."),
+    (re.compile(r"memoiz|мемоизац|кеширован\w* функци", re.I), "Мемоизация",
+     """from functools import lru_cache
+
+
+@lru_cache(maxsize=None)
+def heavy(n: int) -> int:
+    return n * n""",
+     "`lru_cache` из стандартной библиотеки — не пиши свой кеш без причины."),
+    (re.compile(r"flatten|разворачиван\w*|вложенн\w* список", re.I), "Flatten списка",
+     """def flatten(items):
+    out = []
+    for x in items:
+        if isinstance(x, (list, tuple)):
+            out.extend(flatten(x))
+        else:
+            out.append(x)
+    return out""",
+     "Рекурсия по вложенным спискам. Для произвольной глубины — стек вместо рекурсии."),
+    (re.compile(r"удал\w* дубликат|уникальн\w*|dedup", re.I), "Удаление дубликатов",
+     """def dedup(items):
+    seen = set()
+    out = []
+    for x in items:
+        if x not in seen:
+            seen.add(x)
+            out.append(x)
+    return out""",
+     "`set` сохраняет уникальность, список — порядок первого появления. `list(set(x))` порядок ломает."),
+    (re.compile(r"сортировк\w* словар|sort.*dict|сортировк\w* по ключу", re.I), "Сортировка по ключу",
+     """def sort_by_key(rows: list[dict], key: str, reverse: bool = False) -> list[dict]:
+    return sorted(rows, key=lambda r: r[key], reverse=reverse)""",
+     "`key=` — функция извлечения ключа. Для нескольких полей верни кортеж."),
     (re.compile(r"fizz.?buzz", re.I), "FizzBuzz",
      """def fizzbuzz(n: int) -> list[str]:
     out = []

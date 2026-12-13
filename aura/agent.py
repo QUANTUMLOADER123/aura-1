@@ -63,6 +63,8 @@ class ProjectTools:
         """
         self.root = Path(root).resolve() if root else ROOT
         self.readonly = readonly
+        self._last_file: str | None = None
+        self._last_offset: int = 1
 
     # ------------------------------------------------------------- границы
     def _resolve(self, path: str) -> Path | None:
@@ -72,6 +74,16 @@ class ProjectTools:
             p.relative_to(self.root)
         except ValueError:
             return None
+        if p.exists():
+            return p
+        # пользователь мог написать ReadMe.md вместо README.md — ищем без учёта регистра
+        target = p.name.lower()
+        try:
+            for cand in p.parent.iterdir():
+                if cand.name.lower() == target:
+                    return cand.resolve()
+        except OSError:
+            pass
         return p
 
     def _rel(self, p: Path) -> str:
@@ -83,6 +95,7 @@ class ProjectTools:
     # ------------------------------------------------------------- файлы
     def read_file(self, path: str, start: int = 1, limit: int = 200) -> ToolResult:
         t0 = time.perf_counter()
+        self._last_file, self._last_offset = path, start + limit
         p = self._resolve(path)
         if p is None:
             return ToolResult(False, "Чтение файла", f"`{path}` вне корня проекта.")
@@ -241,9 +254,19 @@ class ProjectTools:
         """
         low = text.lower().strip()
 
-        # «покажи файл X» / «что в файле X»
+        # «продолжи» / «дальше» — следующая порция последнего файла
+        if self._last_file and re.fullmatch(r"(продолжи|дальше|ещё|еще|покажи дальше)[.!]?", low):
+            p_last = self._resolve(self._last_file)
+            total = len(p_last.read_text(encoding="utf-8", errors="replace").splitlines()) \
+                if p_last and p_last.is_file() else 0
+            if self._last_offset > total:
+                return ToolResult(True, f"`{self._last_file}` — конец файла",
+                                  f"Всего {total} строк, всё уже показано.")
+            return self.read_file(self._last_file, start=self._last_offset, limit=200)
+
+        # «покажи файл X» / «что в файле X» (путь берём из исходного текста — важен регистр)
         m = re.search(r"(?:покажи|прочитай|открой|что в|посмотри)\s+(?:файл\s+)?"
-                      r"([\w./-]+\.\w+)", low)
+                      r"([\w./-]+\.\w+)", text, re.I)
         if m:
             return self.read_file(m.group(1))
 

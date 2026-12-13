@@ -330,3 +330,34 @@ def test_cli_agent_commands():
     assert r.returncode == 0 and "git status" in r.stdout
     r = run("do", "--no-kb", "Найди ProjectTools")
     assert r.returncode == 0 and "agent.py" in r.stdout
+
+
+def test_agent_continue_reading(tmp_path):
+    """«продолжи» читает следующую порцию и корректно говорит о конце."""
+    from aura.agent import ProjectTools
+    (tmp_path / "big.py").write_text("\n".join(f"x{i} = {i}" for i in range(500)), encoding="utf-8")
+    t = ProjectTools(tmp_path)
+    r1 = t.try_handle("Покажи файл big.py")
+    assert r1.ok and "x0 = 0" in r1.body
+    r2 = t.try_handle("продолжи")
+    assert r2.ok and "x200 = 200" in r2.body
+    # третий раз — уже конец (500 строк, читаем 201..400, потом 401..500, потом конец)
+    t.read_file("big.py", start=401)
+    r3 = t.try_handle("продолжи")
+    assert r3.ok and "конец" in r3.title.lower()
+
+
+def test_agent_case_insensitive_paths(tmp_path):
+    from aura.agent import ProjectTools
+    (tmp_path / "README.md").write_text("# hello\n", encoding="utf-8")
+    t = ProjectTools(tmp_path)
+    assert t.try_handle("Покажи файл readme.md").ok
+
+
+def test_agent_readonly_mode():
+    """Веб-режим: чтение можно, запись и команды — нет."""
+    from aura.agent import ProjectTools
+    t = ProjectTools(readonly=True)
+    assert t.read_file("README.md").ok
+    assert not t.write_file("x.txt", "data").ok
+    assert not t.run("ls").ok
