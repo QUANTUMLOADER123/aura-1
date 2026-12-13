@@ -1332,7 +1332,7 @@ useEffect(() => {
 **Проверка:** Tab-навигация глазами, `axe DevTools`, Lighthouse Accessibility,
 скринридер (NVDA/VoiceOver) — 10 минут реального использования находятся баги."""),
 
-    (re.compile(r"\bbundler|webpack|vite|tree.?shak|code.?split|ленив\w* загрузк|сборк\w* фронтенд", re.I),
+    (re.compile(r"\bbundler|бандлер|webpack|vite|tree.?shak|code.?split|ленив\w* загрузк|сборк\w* фронтенд", re.I),
      "Сборка фронтенда",
      """**Бандлер** превращает модули в файлы для браузера. Главные вещи, которые он делает:
 трансформация (TS/JSX), объединение, минификация, tree-shaking, code-splitting, хеши.
