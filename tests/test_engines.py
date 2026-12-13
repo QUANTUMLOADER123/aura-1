@@ -643,3 +643,31 @@ def test_knowledge_core_network_topics():
         out = knowledge_core.answer(q)
         assert out and needle.lower() in out.lower(), f"нет '{needle}' в ответе на {q}"
     assert len(knowledge_core.topics()) >= 61
+
+
+def test_knowledge_core_tools_cards():
+    """Карточки конкретных инструментов из реальных README."""
+    from aura import knowledge_core
+    cases = {
+        "Расскажи про Redis": "sorted set",
+        "Что такое Kubernetes?": "pod",
+        "Как работает Terraform?": "state",
+        "Что такое Prometheus?": "counter",
+        "Как настроить nginx?": "proxy_pass",
+        "Что такое PostgreSQL?": "mvcc",
+        "Что такое MongoDB?": "документ",
+        "Как работает полнотекстовый поиск?": "инвертирован",
+    }
+    for q, needle in cases.items():
+        out = knowledge_core.answer(q)
+        assert out and needle.lower() in out.lower(), f"нет '{needle}' в ответе на {q}"
+    assert len(knowledge_core.topics()) >= 70
+
+
+def test_kb_expanded_after_docs_fetch():
+    """База знаний выросла после загрузки документации."""
+    from aura.rag import KnowledgeBase
+    kb = KnowledgeBase.load(str(ROOT / "knowledge" / "index.pkl"))
+    assert len(kb.chunks) >= 4400, f"чанков: {len(kb.chunks)}"
+    hits = kb.search("redis структуры данных", top_k=3)
+    assert hits and any("redis" in h[0].source.lower() for h in hits)
