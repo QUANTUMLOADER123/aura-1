@@ -282,6 +282,163 @@ class ProjectTools:
         title = f"`{command}` — код {proc.returncode}"
         return ToolResult(ok, title, f"```\n{out or '(пусто)'}\n```", dt)
 
+    # ------------------------------------------------------------- анализ проекта
+    def stats(self) -> ToolResult:
+        """Статистика проекта: файлы, строки, самый большой файл, TODO."""
+        by_ext: dict[str, tuple[int, int]] = {}
+        total_lines = total_files = todos = 0
+        biggest: tuple[str, int] = ("", 0)
+        for base, dirs, names in os.walk(self.root):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+            for name in names:
+                ext = Path(name).suffix or "(без)"
+                fp = Path(base) / name
+                try:
+                    if fp.stat().st_size > 3_000_000:
+                        continue
+                    text = fp.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                n = text.count("\n") + 1
+                f, l = by_ext.get(ext, (0, 0))
+                by_ext[ext] = (f + 1, l + n)
+                total_files += 1
+                total_lines += n
+                todos += len(re.findall(r"\b(TODO|FIXME|XXX|HACK)\b", text))
+                if n > biggest[1]:
+                    biggest = (self._rel(fp), n)
+        rows = sorted(by_ext.items(), key=lambda kv: -kv[1][1])[:12]
+        body = ["| расширение | файлов | строк |", "|---|---|---|"]
+        body += [f"| {e} | {f} | {l:,} |".replace(",", " ") for e, (f, l) in rows]
+        body += ["", f"**Всего:** {total_files} файлов, {total_lines:,} строк".replace(",", " "),
+                 f"**Самый большой:** `{biggest[0]}` ({biggest[1]} строк)",
+                 f"**TODO/FIXME/HACK:** {todos}"]
+        return ToolResult(True, "Статистика проекта", "\n".join(body))
+
+    def find_todos(self, limit: int = 40) -> ToolResult:
+        """Ищет TODO/FIXME/HACK по коду с контекстом."""
+        hits: list[str] = []
+        rx = re.compile(r"\b(TODO|FIXME|XXX|HACK)\b[^\n]{0,120}")
+        for base, dirs, names in os.walk(self.root):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+            for name in names:
+                if not name.endswith((".py", ".js", ".ts", ".go", ".rs", ".md", ".sh")):
+                    continue
+                fp = Path(base) / name
+                try:
+                    for i, line in enumerate(fp.read_text(encoding="utf-8", errors="replace")
+                                             .splitlines(), 1):
+                        if rx.search(line):
+                            hits.append(f"{self._rel(fp)}:{i}: {line.strip()[:140]}")
+                except OSError:
+                    continue
+                if len(hits) >= limit:
+                    break
+            if len(hits) >= limit:
+                break
+        if not hits:
+            return ToolResult(True, "Задачи в коде", "TODO/FIXME не найдено — чисто.")
+        return ToolResult(True, f"Задачи в коде: {len(hits)}",
+                          "```\n" + "\n".join(hits) + "\n```")
+
+    def check_syntax(self, path: str = ".") -> ToolResult:
+        """Проверяет синтаксис всех .py файлов проекта без импорта."""
+        import ast as _ast
+        bad: list[str] = []
+        checked = 0
+        target = self._resolve(path)
+        files = [target] if target and target.is_file() else (
+            sorted(target.rglob("*.py")) if target and target.is_dir() else [])
+        for fp in files:
+            if any(part in SKIP_DIRS for part in fp.parts):
+                continue
+            checked += 1
+            try:
+                _ast.parse(fp.read_text(encoding="utf-8", errors="replace"))
+            except SyntaxError as e:
+                bad.append(f"{self._rel(fp)}:{e.lineno}: {e.msg}")
+        if not bad:
+            return ToolResult(True, f"Синтаксис: {checked} файлов — ошибок нет", "✅ Все .py файлы парсятся.")
+        return ToolResult(False, f"Синтаксис: {len(bad)} ошибок в {checked} файлах",
+                          "```\n" + "\n".join(bad[:30]) + "\n```")
+
+    def dependencies(self) -> ToolResult:
+        """Что импортируют модули проекта и какие внешние пакеты используются."""
+        import ast as _ast
+        stdlib = set(sys_mod := __import__("sys").stdlib_module_names) if hasattr(
+            __import__("sys"), "stdlib_module_names") else set()
+        ext: dict[str, set[str]] = {}
+        for fp in sorted(self.root.glob("aura/*.py")) + sorted(self.root.glob("scripts/*.py")):
+            try:
+                tree = _ast.parse(fp.read_text(encoding="utf-8", errors="replace"))
+            except SyntaxError:
+                continue
+            for node in _ast.walk(tree):
+                names: list[str] = []
+                if isinstance(node, _ast.Import):
+                    names = [a.name.split(".")[0] for a in node.names]
+                elif isinstance(node, _ast.ImportFrom) and node.module and node.level == 0:
+                    names = [node.module.split(".")[0]]
+                for n in names:
+                    if n in ("aura", "__future__") or n in stdlib:
+                        continue
+                    ext.setdefault(n, set()).add(self._rel(fp))
+        if not ext:
+            return ToolResult(True, "Зависимости", "Внешних пакетов не найдено.")
+        rows = ["| пакет | где используется |", "|---|---|"]
+        for pkg, files in sorted(ext.items(), key=lambda kv: -len(kv[1])):
+            rows.append(f"| {pkg} | {len(files)} файл(ов) |")
+        return ToolResult(True, f"Внешние зависимости: {len(ext)}", "\n".join(rows))
+
+    def tree_view(self, path: str = ".", depth: int = 3) -> ToolResult:
+        return self.list_dir(path, depth=depth)
+
+    def make_tests(self, path: str) -> ToolResult:
+        """Генерирует pytest-тесты по реальной сигнатуре функций файла."""
+        import ast as _ast
+        p = self._resolve(path)
+        if p is None or not p.is_file():
+            return ToolResult(False, "Генерация тестов", f"Файл `{path}` не найден.")
+        try:
+            tree = _ast.parse(p.read_text(encoding="utf-8", errors="replace"))
+        except SyntaxError as e:
+            return ToolResult(False, "Генерация тестов", f"Не распарсить: {e}")
+        funcs = [(n.name, [a.arg for a in n.args.args])
+                 for n in tree.body if isinstance(n, _ast.FunctionDef)
+                 and not n.name.startswith("_")]
+        if not funcs:
+            return ToolResult(False, "Генерация тестов",
+                              "Публичных функций в корне файла нет — нечего тестировать автоматически.")
+        module = p.stem
+        lines = [f'"""Автотесты для {self._rel(p)} — сгенерированы Aura по сигнатурам."""',
+                 f"import pytest", "", f"from {module} import " + ", ".join(n for n, _ in funcs),
+                 "", ""]
+        for name, args in funcs:
+            if not args:
+                lines += [f"def test_{name}_smoke():",
+                          f"    \"\"\"Проверяет, что {name}() вызывается без падения.\"\"\"",
+                          f"    try:",
+                          f"        {name}()",
+                          f"    except TypeError:",
+                          f"        pytest.skip('функция требует аргументов со смыслом')",
+                          "", ""]
+            else:
+                params = ", ".join(f"{a}=None" for a in args)
+                lines += [f"def test_{name}_smoke():",
+                          f"    \"\"\"Заглушка: подставь осмысленные данные для {', '.join(args)}.\"\"\"",
+                          f"    pytest.skip('нужны реальные данные для {', '.join(args)}')",
+                          "", ""]
+        code = "\n".join(lines)
+        out_rel = f"tests/test_{module}_auto.py"
+        res = self.write_file(out_rel, code)
+        if not res.ok:
+            return res
+        return ToolResult(True, f"Тесты для `{self._rel(p)}` → `{out_rel}`",
+                          f"Функций: {len(funcs)} ({', '.join(n for n, _ in funcs)}).\n\n"
+                          f"Запуск: `python -m pytest {out_rel} -q`\n\n"
+                          f"⚠️ Это каркас: реальные случаи должен подтвердить человек — "
+                          f"тест без данных только ловит падения, а не логику.")
+
     # ------------------------------------------------------------- git
     def git_status(self) -> ToolResult:
         return self.run("git status --short --branch")
@@ -345,6 +502,30 @@ class ProjectTools:
             if mb:
                 body = mb.group(1)
             return self.write_file(path, body if body.endswith("\n") else body + "\n")
+
+        # «статистика проекта» / «сколько строк кода»
+        if re.search(r"(статистик\w*\s+(проект|кода|репозитор)|сколько\s+строк|размер\s+кода|"
+                     r"loc\b|lines of code)", low):
+            return self.stats()
+
+        # «какие TODO» / «что осталось сделать»
+        if re.search(r"(todo|fixme|что\s+(осталось|не\s+сделано)|задач\w*\s+в\s+коде)", low):
+            return self.find_todos()
+
+        # «напиши тесты для файла X»
+        m = re.search(r"(?:напиши|сгенерируй|создай|сделай)\s+тест\w*\s+(?:для|к)\s+(?:файл\w*\s+)?"
+                      r"([\w./-]+\.py)", text, re.I)
+        if m:
+            return self.make_tests(m.group(1))
+
+        # «проверь синтаксис» / «весь код парсится?»
+        if re.search(r"(проверь\s+синтаксис|синтаксис\w*\s+проект|все\s+файлы\s+парсятся|"
+                     r"есть\s+ли\s+синтаксическ)", low):
+            return self.check_syntax()
+
+        # «какие зависимости» / «какие пакеты используются»
+        if re.search(r"(зависимост\w*|какие\s+пакеты|какие\s+библиотеки\s+использ|requirements)", low):
+            return self.dependencies()
 
         # «сколько тестов в проекте» — реальный подсчёт по файлам
         if re.search(r"(сколько\s+тестов|число\s+тестов|count.*test)", low):

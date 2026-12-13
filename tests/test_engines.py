@@ -434,3 +434,61 @@ def test_web_mode_does_not_write_sandbox():
     after = set(os.listdir(ROOT / "sandbox")) if (ROOT / "sandbox").exists() else set()
     assert after == before, f"веб-режим создал файлы: {after - before}"
     assert "работает" in out or "Задача" in out
+
+
+def test_knowledge_core_exact_answers():
+    """Фундаментальные темы отвечаются точно, а не похожим чанком."""
+    from aura import knowledge_core
+    cases = {
+        "Как устроен TCP?": "рукопожат",
+        "Что такое DNS?": "резолв",
+        "Как работает HTTPS?": "TLS",
+        "Что такое мьютекс?": "дедлок",
+        "Что такое CAP-теорема?": "разделен",
+        "Как работает garbage collector?": "подсчёт ссылок",
+        "Что такое замыканиe?": "окружени",
+        "Что такое индекс в базе данных?": "B+tree",
+        "Как работает JWT?": "подпись",
+        "Что такое алгоритм Дейкстры?": "куч",
+    }
+    for q, needle in cases.items():
+        out = knowledge_core.answer(q)
+        assert out and needle.lower() in out.lower(), f"нет '{needle}' в ответе на {q}"
+
+
+def test_knowledge_core_topics_count():
+    from aura import knowledge_core
+    assert len(knowledge_core.topics()) >= 19
+
+
+def test_agent_project_stats(tmp_path):
+    """Статистика проекта считает реальные файлы и строки."""
+    from aura.agent import ProjectTools
+    (tmp_path / "a.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+    (tmp_path / "b.md").write_text("# t\n\n# TODO: fix\n", encoding="utf-8")
+    t = ProjectTools(tmp_path)
+    r = t.try_handle("Покажи статистику проекта")
+    assert r.ok and "2 файлов" in r.body or ".py" in r.body
+    r2 = t.try_handle("Какие TODO остались?")
+    assert r2.ok and "TODO" in (r2.body + r2.title).upper()
+
+
+def test_agent_check_syntax(tmp_path):
+    from aura.agent import ProjectTools
+    (tmp_path / "good.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    t = ProjectTools(tmp_path)
+    assert t.check_syntax(".").ok
+    (tmp_path / "bad.py").write_text("def f(:\n", encoding="utf-8")
+    assert not t.check_syntax(".").ok
+
+
+def test_agent_make_tests(tmp_path):
+    """Генерация каркаса тестов по сигнатурам файла."""
+    from aura.agent import ProjectTools
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "lib.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    t = ProjectTools(tmp_path)
+    r = t.try_handle("Напиши тесты для файла lib.py")
+    assert r.ok
+    out = (tmp_path / "tests" / "test_lib_auto.py").read_text(encoding="utf-8")
+    assert "test_add_smoke" in out and "import pytest" in out

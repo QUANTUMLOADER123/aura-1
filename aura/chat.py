@@ -21,7 +21,7 @@ from .cigen import try_answer as ci_answer
 from .agent import ProjectTools
 from .code_master import small_talk
 from .code_master import try_answer as code_answer
-from . import practices, reasoning, winsdk
+from . import knowledge_core, practices, reasoning, winsdk
 from .refactor import refactor_code
 from .toolbox import ToolBox
 from .model import AuraLM
@@ -356,6 +356,11 @@ class AuraChat:
             return a
         # Windows/системные рецепты с готовым кодом
         a = winsdk.answer(user)
+        if a is not None:
+            return a
+        # фундаментальные знания: TCP, DNS, TLS, GC, замыкания, мьютексы, CAP, индексы…
+        # идут раньше practices и KB: точное объяснение важнее похожего чанка
+        a = knowledge_core.answer(user)
         if a is not None:
             return a
         # инженерные практики: SOLID, рекурсия, тесты, SQL, безопасность, отладка…
