@@ -212,6 +212,14 @@ class TestGenerate:
         b = model.generate(ids, max_new_tokens=3, temperature=0)
         assert torch.equal(a, b)
 
+    def test_generation_with_kv_cache_single_token(self):
+        # регрессия: при KV-кэше и S=1 защита от дрейфа падала на max() пустого тензора
+        torch.manual_seed(0)
+        model = AuraMoE(tiny_cfg(), dtype=torch.float16).eval()
+        ids = torch.randint(0, 64, (1, 2))
+        out = model.generate(ids, max_new_tokens=3, temperature=0.8, top_k=8)
+        assert out.numel() > 0, "генерация с кэшем должна вернуть токены"
+
     def test_stop_id_stops_early(self):
         torch.manual_seed(0)
         model = AuraMoE(tiny_cfg(), dtype=torch.float32).eval()
@@ -235,3 +243,35 @@ class TestReal1BConfig:
         total, _ = count(cfg)
         gb = total * 2 / 1e9  # fp16
         assert gb < 3.0, f"веса {gb:.2f} ГБ не влезут в 3.9 ГБ RAM вместе с активациями"
+
+
+class TestChatIntegration:
+    """Интеграция с чатом: 1B должна грузиться и отвечать, а не падать.
+
+    Маленькая MoE кладётся в чекпоинт, AuraChat обязан распознать arch=moe.
+    """
+
+    def test_chat_detects_moe_arch(self, tmp_path):
+        from aura.chat import AuraChat
+        torch.manual_seed(0)
+        model = AuraMoE(tiny_cfg(), dtype=torch.float32)
+        path = tmp_path / "moe.pt"
+        model.save(str(path), step=1)
+        chat = AuraChat(checkpoint=str(path),
+                        tokenizer_path=str(ROOT / "checkpoints" / "tokenizer_v2.json"))
+        assert chat._ckpt_meta.get("arch") == "moe"
+        assert chat.model is not None
+        assert chat.model.num_params() == model.num_params()
+
+    def test_encode_prompt_not_empty_when_max_seq_len_small(self):
+        # регрессия: max_seq_len - 256 при max_seq_len=96 давало пустой срез
+        from aura.chat import AuraChat
+        torch.manual_seed(0)
+        model = AuraMoE(tiny_cfg(max_seq_len=96), dtype=torch.float32)
+        chat = AuraChat.__new__(AuraChat)       # без полной инициализации
+        chat.device = torch.device("cpu")
+        chat.model = model
+        chat.tokenizer = __import__("aura.tokenizer", fromlist=["BPETokenizer"]) \
+            .BPETokenizer.load(ROOT / "checkpoints" / "tokenizer_v2.json")
+        ids = chat._encode_prompt("привет мир, как дела")
+        assert ids.numel() > 0, "промпт не должен обрезаться в ноль"

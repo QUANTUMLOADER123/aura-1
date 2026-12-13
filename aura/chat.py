@@ -122,9 +122,7 @@ class AuraChat:
         self.tokenizer = BPETokenizer.load(tokenizer_path or root / "checkpoints" / "tokenizer.json")
         self.model: AuraLM | None = None
         if checkpoint:
-            self.model, self._step, self._ckpt_meta = AuraLM.from_checkpoint(
-                checkpoint, map_location=self.device)
-            self.model.to(self.device).eval()
+            self._load_any_checkpoint(checkpoint)
         self.kb: KnowledgeBase | None = None
         kb_path = kb_path or KnowledgeBase.default_path()
         if Path(kb_path).exists():
@@ -140,6 +138,31 @@ class AuraChat:
         self.backend_name = None
         self.project = ProjectTools(root, readonly=readonly_tools)
         self._init_backend(root)
+
+    def _load_any_checkpoint(self, checkpoint: str) -> None:
+        """Загружает и dense-чекпоинт, и MoE — по полю arch в файле.
+
+        MoE 0.99B весит 1.98 ГБ; на 3.9 ГБ RAM его можно держать в чате только
+        если рядом нет второй модели, поэтому dense при этом не грузим.
+        """
+        ck = torch.load(checkpoint, map_location="cpu", mmap=True, weights_only=False)
+        arch = ck.get("arch", "dense") if isinstance(ck, dict) else "dense"
+        del ck
+        import gc
+        gc.collect()
+        if arch == "moe":
+            from .moe import AuraMoE
+            self.model = AuraMoE.from_checkpoint(checkpoint, map_location=self.device)
+            self.model.to(self.device).eval()
+            self._step = 0
+            self._ckpt_meta = {"arch": "moe", "params": self.model.num_params(),
+                               "active": self.model.num_active_params()}
+            print(f"[chat] MoE: {self.model.num_params() / 1e9:.3f}B "
+                  f"({self.model.num_active_params() / 1e6:.0f}M активных)")
+        else:
+            self.model, self._step, self._ckpt_meta = AuraLM.from_checkpoint(
+                checkpoint, map_location=self.device)
+            self.model.to(self.device).eval()
 
     def _init_backend(self, root: Path) -> None:
         mode = os.environ.get("AURA_BACKEND", "auto").lower()
@@ -188,7 +211,7 @@ class AuraChat:
     def _encode_prompt(self, text: str) -> torch.Tensor:
         ids = self.tokenizer.encode(text, allow_special=True)
         # ограничение контекста
-        max_ctx = self.model.cfg.max_seq_len - 256 if self.model else 2048
+        max_ctx = max(32, self.model.cfg.max_seq_len - 256) if self.model else 2048
         if len(ids) > max_ctx:
             ids = ids[-max_ctx:]
         return torch.tensor([ids], dtype=torch.long, device=self.device)
@@ -403,6 +426,15 @@ class AuraChat:
         """
         if self.model is None or self._is_sft():
             return None
+        # Пользователь уже дал сигнатуру «def foo(x):» — сразу продолжаем её
+        sig = re.match(r"^\s*def\s+([a-z_][a-z0-9_]*)\s*\(([^)]*)\)\s*:?\s*$",
+                       user.strip(), re.I)
+        if sig:
+            fname, fargs = sig.group(1), sig.group(2).strip()
+            if fname in _MODEL_READY_FNS:
+                prompt = f"def {fname}({fargs or 'n'}):"
+                return self._code_from_prompt(prompt, max_new_tokens)
+            return None
         m = self._CODE_TASK_RX.search(user)
         if not m:
             return None
@@ -422,8 +454,18 @@ class AuraChat:
             return None   # неизвестную функцию модель придумывает — лучше шаблон движка
         arg = _FN_ARGS.get(name, "n")
         prompt = f"def {name}({arg}):"
+        return self._code_from_prompt(prompt, max_new_tokens)
+
+    def _code_from_prompt(self, prompt: str, max_new_tokens: int = 220) -> str | None:
+        """Генерирует тело функции по сигнатуре и проверяет синтаксис."""
+        mname = re.match(r"def\s+([a-z_][a-z0-9_]*)\s*\(([^)]*)\)", prompt)
+        name = mname.group(1) if mname else "f"
+        arg = (mname.group(2).strip() or "n").split(",")[0].strip().split(":")[0].strip() or "n"
         ids = self.tokenizer.encode(prompt, allow_special=False)
-        ids = ids[-(self.model.cfg.max_seq_len - 300):]
+        # max_seq_len может быть меньше резерва 300 (например 96 у MoE): тогда
+        # отрицательный срез даёт пустой список — берём минимум, а не «-(-204)»
+        keep = max(32, self.model.cfg.max_seq_len - 300)
+        ids = ids[-keep:]
         with torch.no_grad():
             out = self.model.generate(
                 torch.tensor([ids], dtype=torch.long, device=self.device),
@@ -492,7 +534,7 @@ class AuraChat:
         """Диалоговая генерация: модель после SFT знает формат <|user|>/<|assistant|>."""
         prompt = self.session.render(self.persona, user, kb_ctx)
         ids = self.tokenizer.encode(prompt, allow_special=True)
-        max_ctx = self.model.cfg.max_seq_len - 256
+        max_ctx = max(32, self.model.cfg.max_seq_len - 256)
         ids = ids[-max_ctx:]
         with torch.no_grad():
             out = self.model.generate(  # возвращает ТОЛЬКО новые токены

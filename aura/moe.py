@@ -193,10 +193,12 @@ class MoEBlock(nn.Module):
         dt = x.dtype
         x = x + self.attn(self.norm1(x), cos_sin, mask, kv_cache).to(dt)
         x = x + self.moe(self.norm2(x)).to(dt)
-        # защита от дрейфа: если активации уехали, нормализуем масштаб
-        m = x.float().abs().max()
-        if torch.isfinite(m) and m > 1e4:
-            x = (x.float() * (1e4 / m)).to(dt)
+        # защита от дрейфа: если активации уехали, нормализуем масштаб.
+        # numel()==0 бывает при генерации с KV-кэшем и S=1 — тогда max() падает
+        if x.numel() > 0:
+            m = x.float().abs().max()
+            if torch.isfinite(m) and m > 1e4:
+                x = (x.float() * (1e4 / m)).to(dt)
         return x
 
 
