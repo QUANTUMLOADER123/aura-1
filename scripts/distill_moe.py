@@ -54,7 +54,9 @@ class BlockwiseAdam:
     """AdamW только для перечисленных параметров (блока), с ленивыми состояниями."""
 
     def __init__(self, params, lr: float = 1e-4, betas=(0.9, 0.95)) -> None:
-        self.params = [p for p in params if p.requires_grad]
+        # берём ВСЕ параметры; отбор по requires_grad делаем в step(), т.к.
+        # состав обучаемых блоков меняется от шага к шагу
+        self.params = list(params)
         self.lr, self.b1, self.b2 = lr, betas[0], betas[1]
         self.state: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
         self.t = 0
@@ -64,7 +66,7 @@ class BlockwiseAdam:
         self.t += 1
         bc1, bc2 = 1 - self.b1 ** self.t, 1 - self.b2 ** self.t
         for p in self.params:
-            if p.grad is None:
+            if p.grad is None or not p.requires_grad:
                 continue
             key = id(p)
             if key not in self.state:
@@ -82,7 +84,7 @@ class BlockwiseAdam:
             p.grad = None
 
     def free(self) -> None:
-        self.state.clear()
+        """Освобождает ТОЛЬКО градиенты. Состояние Adam живёт между шагами."""
         for p in self.params:
             p.grad = None
 
@@ -101,6 +103,8 @@ def main() -> int:
     ap.add_argument("--n-layer", type=int, default=16)
     ap.add_argument("--d-model", type=int, default=1024)
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--micro", type=int, default=1,
+                    help="микрошагов на одно обновление; память пиково = один шаг")
     args = ap.parse_args()
 
     torch.manual_seed(args.seed)
@@ -138,6 +142,11 @@ def main() -> int:
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
+    # ОДИН оптимизатор на всё обучение: момент и скорость Adam должны жить
+    # между шагами. Раньше он создавался внутри цикла, и каждый шаг начинался
+    # с нулевой историей — модель почти не сдвигалась.
+    opt = BlockwiseAdam([p for p in model.parameters()], lr=args.lr)
+
     t_start = time.time()
     tokens_seen = 0
     for step in range(start_step + 1, args.steps + 1):
@@ -158,58 +167,62 @@ def main() -> int:
                 p.requires_grad_(True)
                 params.append(p)
 
-        opt = BlockwiseAdam(params, lr=args.lr)
+        # микрошаги: несколько пакетов копят градиент перед одним шагом Adam.
+        # Так за одно обновление модель видит в --micro раз больше токенов,
+        # не увеличивая память (активации освобождаются после каждого микрошага).
+        t_step = time.time()          # время всего шага (все микрошаги)
+        micro_losses: list[float] = []
+        for _mic in range(args.micro):
+            x, y = ds.next_batch_np(1, args.seq_len)
+            x = torch.from_numpy(x).long()
+            y = torch.from_numpy(y).long()
+            tokens_seen += x.numel()
 
-        x, y = ds.next_batch_np(1, args.seq_len)
-        x = torch.from_numpy(x).long()
-        y = torch.from_numpy(y).long()
-        tokens_seen += x.numel()
+            # forward до первого обновляемого блока без графа (экономия памяти)
+            S = x.size(1)
+            if S not in mask_cache:
+                mask_cache[S] = torch.full((S, S), float("-inf"), dtype=torch.float16).triu(1)
+            mask = mask_cache[S]
 
-        # forward до первого обновляемого блока без графа (экономия памяти)
-        S = x.size(1)
-        if S not in mask_cache:
-            mask_cache[S] = torch.full((S, S), float("-inf"), dtype=torch.float16).triu(1)
-        mask = mask_cache[S]
+            t0 = time.time()
+            with torch.no_grad():
+                h = model.tok_emb(x)
+                cos = model.rope.cos_sin(0, S, x.device, h.dtype)
+                for i in range(lo):
+                    h = model.blocks[i](h, cos, mask)
+                h = h.detach()
 
-        t0 = time.time()
-        with torch.no_grad():
-            h = model.tok_emb(x)
-            cos = model.rope.cos_sin(0, S, x.device, h.dtype)
-            for i in range(lo):
+            # обучаемые блоки + ВСЁ после них — с графом, иначе loss не связан с весами
+            for blk in blocks:
+                h = blk(h, cos, mask)
+            for i in range(hi, cfg.n_layer):
                 h = model.blocks[i](h, cos, mask)
-            h = h.detach()
-
-        # обучаемые блоки + ВСЁ после них — с графом, иначе loss не связан с весами
-        for blk in blocks:
-            h = blk(h, cos, mask)
-        for i in range(hi, cfg.n_layer):
-            h = model.blocks[i](h, cos, mask)
-        h = model.norm_f(h)
-        logits = model.lm_head(h)
-        loss = F.cross_entropy(logits.view(-1, logits.size(-1)).float(), y.view(-1),
-                               ignore_index=-1)
-        if not torch.isfinite(loss):
-            print(f"step {step}: loss не конечен ({loss.item()}), пропускаю шаг", flush=True)
-            opt.free()
-            del logits, loss, h
+            h = model.norm_f(h)
+            logits = model.lm_head(h)
+            loss = F.cross_entropy(logits.view(-1, logits.size(-1)).float(), y.view(-1),
+                                   ignore_index=-1)
+            if not torch.isfinite(loss):
+                print(f"step {step}: loss не конечен ({loss.item()}), микрошаг пропущен",
+                      flush=True)
+                del logits, loss, h, x, y
+                gc.collect()
+                continue
+            (loss / args.micro).backward()     # делим, чтобы сумма была как у одного пакета
+            micro_losses.append(loss.item())
+            del logits, loss, h, x, y
             gc.collect()
-            continue
-        if step == 1:
-            n_grad_ready = sum(1 for p in params if p.requires_grad)
-            print(f"[debug] loss.requires_grad={loss.requires_grad}, "
-                  f"learnable={n_grad_ready}, graph={loss.grad_fn is not None}", flush=True)
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_([p for p in params if p.grad is not None], max_norm=1.0)
-        loss_val = loss.item()
-        del logits, loss
-        gc.collect()
 
+        if not micro_losses:
+            opt.free()
+            continue
+        torch.nn.utils.clip_grad_norm_(
+            [p for p in model.parameters() if p.grad is not None], max_norm=1.0)
+        loss_val = sum(micro_losses) / len(micro_losses)
         opt.step()
         opt.free()
-        del h, x, y
         gc.collect()
 
-        dt = time.time() - t0
+        dt = time.time() - t_step
         elapsed = time.time() - t_start
         if step % args.log_every == 0:
             eta = (args.steps - step) * (elapsed / max(1, step - start_step)) / 60
