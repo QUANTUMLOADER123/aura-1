@@ -395,6 +395,12 @@ class ProjectTools:
         if re.search(r"(запусти|прогони|проверь)\s+(все\s+)?тест", low) or low in ("тесты", "pytest"):
             return self.run_tests()
 
+        # справочные вопросы «что такое git status» — это про объяснение, не про запуск
+        if re.search(r"(что такое|что значит|как работает|что делает|зачем нужен)\s+git", low):
+            return None
+        if re.search(r"(что такое|что значит|как работает|что делает)\s+(тест|pytest|поиск)", low):
+            return None
+
         # «git status» / «что изменилось» / «последние коммиты»
         if re.search(r"(git\s+status|что изменилось|какие изменения|статус git|git\s+статус)", low):
             return self.git_status()
