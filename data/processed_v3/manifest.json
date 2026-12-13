@@ -1,0 +1,21 @@
+{
+  "dtype": "uint16",
+  "shards": [
+    {
+      "file": "shard_00000.npy",
+      "tokens": 8046643
+    },
+    {
+      "file": "shard_00001.npy",
+      "tokens": 8020333
+    },
+    {
+      "file": "shard_00002.npy",
+      "tokens": 8002971
+    },
+    {
+      "file": "shard_00003.npy",
+      "tokens": 6692354
+    }
+  ]
+}

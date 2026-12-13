@@ -258,7 +258,7 @@ class TestChatIntegration:
         path = tmp_path / "moe.pt"
         model.save(str(path), step=1)
         chat = AuraChat(checkpoint=str(path),
-                        tokenizer_path=str(ROOT / "checkpoints" / "tokenizer_v2.json"))
+                        tokenizer_path=str(ROOT / "checkpoints" / "tokenizer_v3.json"))
         assert chat._ckpt_meta.get("arch") == "moe"
         assert chat.model is not None
         assert chat.model.num_params() == model.num_params()
@@ -272,6 +272,31 @@ class TestChatIntegration:
         chat.device = torch.device("cpu")
         chat.model = model
         chat.tokenizer = __import__("aura.tokenizer", fromlist=["BPETokenizer"]) \
-            .BPETokenizer.load(ROOT / "checkpoints" / "tokenizer_v2.json")
+            .BPETokenizer.load(ROOT / "checkpoints" / "tokenizer_v3.json")
         ids = chat._encode_prompt("привет мир, как дела")
         assert ids.numel() > 0, "промпт не должен обрезаться в ноль"
+
+
+class TestTokenizerUnderscore:
+    """Регрессия: паттерн BPE исключал `_` из слов, и символ ВЫПАДАЛ.
+
+    is_prime -> isprime, __init__ -> init. Для Python это потеря кода целиком.
+    """
+
+    def test_underscore_survives_roundtrip(self):
+        from aura.tokenizer import BPETokenizer
+        tok = BPETokenizer.load(ROOT / "checkpoints" / "tokenizer_v3.json")
+        for text in ("is_prime", "__init__", "my_var_x", "x_y_z", "a1_b2"):
+            back = tok.decode(tok.encode(text, allow_special=False))
+            assert back == text, f"{text!r} -> {back!r}: подчёркивание потеряно"
+
+    def test_code_signature_survives(self):
+        from aura.tokenizer import BPETokenizer
+        tok = BPETokenizer.load(ROOT / "checkpoints" / "tokenizer_v3.json")
+        code = "def is_prime(n):"
+        assert tok.decode(tok.encode(code, allow_special=False)) == code
+
+    def test_underscore_is_single_token(self):
+        from aura.tokenizer import PATTERN_V1
+        pieces = [m.group(0) for m in PATTERN_V1.finditer("_")]
+        assert pieces == ["_"], f"паттерн потерял подчёркивание: {pieces}"

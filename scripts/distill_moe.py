@@ -112,7 +112,7 @@ def main() -> int:
     ap.add_argument("--seq-len", type=int, default=64)
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--log-every", type=int, default=1)
-    ap.add_argument("--shard-dir", default=str(ROOT / "data" / "processed_v2"))
+    ap.add_argument("--shard-dir", default=str(ROOT / "data" / "processed_v3"))
     ap.add_argument("--out", default=str(ROOT / "checkpoints" / "aura_moe_1b.pt"))
     ap.add_argument("--resume", default=None)
     ap.add_argument("--expert-dim", type=int, default=560)

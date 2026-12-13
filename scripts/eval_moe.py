@@ -69,7 +69,7 @@ def probe_quality(model: AuraMoE, tok, max_new: int = 24) -> list[tuple[str, boo
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", default=str(ROOT / "checkpoints" / "aura_moe_1b.pt"))
-    ap.add_argument("--shard-dir", default=str(ROOT / "data" / "processed_v2"))
+    ap.add_argument("--shard-dir", default=str(ROOT / "data" / "processed_v3"))
     ap.add_argument("--batches", type=int, default=3)
     ap.add_argument("--seq-len", type=int, default=96)
     ap.add_argument("--probe", action="store_true", help="проверить продолжение кода")
@@ -94,7 +94,7 @@ def main() -> int:
 
     if args.probe:
         from aura.tokenizer import BPETokenizer
-        tok = BPETokenizer.load(ROOT / "checkpoints" / "tokenizer_v2.json")
+        tok = BPETokenizer.load(ROOT / "checkpoints" / "tokenizer_v3.json")
         print("\n[eval] продолжение функций (это НЕ тест, а срез качества):")
         ok = 0
         for prompt, good, text in probe_quality(model, tok):
