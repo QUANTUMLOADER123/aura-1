@@ -312,7 +312,8 @@ class AuraChat:
                      r"(скрипт|программ\w*|утилит\w*|инструмент)", user.lower()):
             from .solver import can_solve, solve
             if can_solve(user):
-                rep = solve(user)
+                # в веб-режиме не сохраняем файлы на диск пользователя
+                rep = solve(user, allow_save=not self.project.readonly)
                 self.session.add("user", user)
                 self.session.add("assistant", rep.render())
                 return rep.render()

@@ -422,3 +422,15 @@ def test_agent_explains_file(tmp_path):
     r = t.try_handle("Объясни файл mod.py")
     assert r.ok and "class A" in r.body and "def f(x, y)" in r.body
     assert "Модуль-пример" in r.body
+
+
+def test_web_mode_does_not_write_sandbox():
+    """Веб-режим решает задачи, но не пишет файлы в sandbox/."""
+    import os
+    from aura.chat import AuraChat
+    c = AuraChat(checkpoint=None, tokenizer_path="checkpoints/tokenizer_v2.json", readonly_tools=True)
+    before = set(os.listdir(ROOT / "sandbox")) if (ROOT / "sandbox").exists() else set()
+    out = c.answer("Напиши скрипт чтения CSV", use_kb=True)
+    after = set(os.listdir(ROOT / "sandbox")) if (ROOT / "sandbox").exists() else set()
+    assert after == before, f"веб-режим создал файлы: {after - before}"
+    assert "работает" in out or "Задача" in out
