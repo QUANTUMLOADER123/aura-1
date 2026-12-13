@@ -410,3 +410,15 @@ def test_agent_project_facts(tmp_path):
     (tmp_path / "src.py").write_text("def run_python(code):\n    pass\n", encoding="utf-8")
     r = t.try_handle("Где в проекте обрабатывается исполнение кода?")
     assert r.ok and "src.py" in r.body
+
+
+def test_agent_explains_file(tmp_path):
+    """«объясни файл» разбирает структуру: классы, методы, функции."""
+    from aura.agent import ProjectTools
+    (tmp_path / "mod.py").write_text(
+        '"""Модуль-пример."""\n\nimport os\n\n\nclass A:\n    def m(self):\n        pass\n\n\n'
+        'def f(x, y):\n    return x + y\n', encoding="utf-8")
+    t = ProjectTools(tmp_path)
+    r = t.try_handle("Объясни файл mod.py")
+    assert r.ok and "class A" in r.body and "def f(x, y)" in r.body
+    assert "Модуль-пример" in r.body

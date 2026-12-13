@@ -163,6 +163,51 @@ class ProjectTools:
         return ToolResult(True, f"`{self._rel(p)}/` — {len(rows)} объектов",
                           "```\n" + "\n".join(shown) + more + "\n```")
 
+    def explain_file(self, path: str) -> ToolResult:
+        """Структурный разбор файла: что объявлено и что делает."""
+        import ast as _ast
+        p = self._resolve(path)
+        if p is None or not p.is_file():
+            return ToolResult(False, "Разбор файла", f"Файл `{path}` не найден.")
+        text = p.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
+        out: list[str] = [f"Строк: {len(lines)}, символов: {len(text)}"]
+
+        doc = _ast.get_docstring(_ast.parse(text)) if path.endswith(".py") else None
+        if path.endswith(".py"):
+            try:
+                tree = _ast.parse(text)
+            except SyntaxError as e:
+                return ToolResult(False, "Разбор файла", f"Синтаксическая ошибка: {e}")
+            if doc:
+                out.append(f"Назначение: {doc.splitlines()[0]}")
+            imports, classes, funcs = [], [], []
+            for node in tree.body:
+                if isinstance(node, _ast.Import):
+                    imports += [a.name for a in node.names]
+                elif isinstance(node, _ast.ImportFrom):
+                    imports.append(f"{node.module or ''}")
+                elif isinstance(node, _ast.ClassDef):
+                    methods = [n.name for n in node.body if isinstance(n, _ast.FunctionDef)]
+                    classes.append(f"class {node.name} — методов: {len(methods)}"
+                                   + (f" ({', '.join(methods[:6])})" if methods else ""))
+                elif isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                    args = ", ".join(a.arg for a in node.args.args)
+                    ret = f" -> {_ast.unparse(node.returns)}" if node.returns else ""
+                    funcs.append(f"def {node.name}({args}){ret}")
+            if imports:
+                out.append("Импорты: " + ", ".join(sorted(set(imports))[:12]))
+            if classes:
+                out.append("Классы:\n  " + "\n  ".join(classes))
+            if funcs:
+                out.append(f"Функции ({len(funcs)}):\n  " + "\n  ".join(funcs[:25]))
+            if not (classes or funcs):
+                out.append("Объявлений нет — скрипт/данные.")
+        else:
+            out.append(f"Тип: {p.suffix or 'без расширения'}. Первые строки:")
+            out.extend("  " + ln for ln in lines[:5])
+        return ToolResult(True, f"Разбор `{self._rel(p)}`", "\n".join(out))
+
     # ------------------------------------------------------------- поиск
     def search(self, query: str, pattern: str | None = None, max_hits: int = 40) -> ToolResult:
         """Поиск строки/регекса по файлам проекта."""
@@ -259,6 +304,11 @@ class ProjectTools:
         Возвращает None, если запрос не про работу с проектом.
         """
         low = text.lower().strip()
+
+        # «объясни файл X» / «что делает X» — структурный разбор кода
+        m = re.search(r"(?:объясни|опиши|разбери)\s+(?:файл\s+)?([\w./-]+\.\w+)", text, re.I)
+        if m:
+            return self.explain_file(m.group(1))
 
         # «продолжи» / «дальше» — следующая порция последнего файла
         if self._last_file and re.fullmatch(r"(продолжи|дальше|ещё|еще|покажи дальше)[.!]?", low):
