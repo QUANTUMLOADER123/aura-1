@@ -70,23 +70,39 @@ class BlockwiseAdam:
                 continue
             key = id(p)
             if key not in self.state:
-                self.state[key] = (torch.zeros_like(p.grad, dtype=torch.float32),
-                                   torch.zeros_like(p.grad, dtype=torch.float32))
-            m, v = self.state[key]
-            # ВАЖНО: арифметику ведём в fp32. В fp16 addcdiv_ переполняется
-            # (проверено: 73 из 75 параметров → inf за один шаг AdamW).
+                # состояние в fp16: на 1B это 3.96 ГБ вместо 7.9, иначе
+                # к 8-му шагу (когда пройдены все группы блоков) — OOM
+                self.state[key] = (torch.zeros_like(p.grad, dtype=torch.float16),
+                                   torch.zeros_like(p.grad, dtype=torch.float16))
+            m_h, v_h = self.state[key]
+            # арифметика в fp32 (в fp16 addcdiv_ переполняется: 73 из 75
+            # параметров → inf за один шаг), хранение — в fp16 ради памяти
             g32 = p.grad.float()
+            m = m_h.float()
+            v = v_h.float()
             m.mul_(self.b1).add_(g32, alpha=1 - self.b1)
             v.mul_(self.b2).addcmul_(g32, g32, value=1 - self.b2)
             upd = m / (v.sqrt().div_(math.sqrt(bc2)).add_(1e-12))
             new = p.float() - (self.lr / bc1) * upd
             p.copy_(new.clamp(-60000, 60000).to(p.dtype))
+            m_h.copy_(m)
+            v_h.copy_(v)
             p.grad = None
 
-    def free(self) -> None:
-        """Освобождает ТОЛЬКО градиенты. Состояние Adam живёт между шагами."""
+    def free(self, keep_only: set[int] | None = None) -> None:
+        """Освобождает градиенты и состояние неактивных параметров.
+
+        Держать fp16-состояние Adam для всех 1B = 3.96 ГБ (не влезает рядом с
+        моделью 2.4 ГБ). Поэтому состояние сохраняем только для тех параметров,
+        которые учатся на текущем наборе шагов: 0.5 ГБ вместо 4.0.
+
+        Компромисс честный: при возврате к блоку через 8 шагов Adam начинает
+        заново. Это лучше, чем OOM, но и не полноценный Adam — записано в docs.
+        """
         for p in self.params:
             p.grad = None
+            if keep_only is not None and id(p) not in keep_only:
+                self.state.pop(id(p), None)
 
 
 def main() -> int:
@@ -103,6 +119,9 @@ def main() -> int:
     ap.add_argument("--n-layer", type=int, default=16)
     ap.add_argument("--d-model", type=int, default=1024)
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--save-every", type=int, default=10,
+                    help="как часто сохранять чекпоинт (реже = меньше resize-пиков)")
+    ap.add_argument("--shards", type=int, default=4, help="число файлов чекпоинта")
     ap.add_argument("--micro", type=int, default=1,
                     help="микрошагов на одно обновление; память пиково = один шаг")
     args = ap.parse_args()
@@ -219,7 +238,7 @@ def main() -> int:
             [p for p in model.parameters() if p.grad is not None], max_norm=1.0)
         loss_val = sum(micro_losses) / len(micro_losses)
         opt.step()
-        opt.free()
+        opt.free(keep_only={id(p) for p in params})
         gc.collect()
 
         dt = time.time() - t_step
@@ -230,11 +249,13 @@ def main() -> int:
                   f"{dt / 60:.1f} мин/шаг | RSS {rss_gb():.2f} ГБ | ETA {eta:.0f} мин",
                   flush=True)
 
-        if step % 4 == 0 or step == args.steps:
-            model.save(str(out_path), step=step, extra={"tokens_seen": tokens_seen})
+        if step % args.save_every == 0 or step == args.steps:
+            model.save(str(out_path), step=step, extra={"tokens_seen": tokens_seen},
+                       shards=args.shards)
             print(f"[distill] сохранено: {out_path} (step {step})", flush=True)
 
-    model.save(str(out_path), step=args.steps, extra={"tokens_seen": tokens_seen})
+    model.save(str(out_path), step=args.steps, extra={"tokens_seen": tokens_seen},
+               shards=args.shards)
     meta = {"steps": args.steps, "tokens_seen": tokens_seen, "total_params": total,
             "active_params": active, "blocks_per_step": args.blocks}
     out_path.with_suffix(".json").write_text(

@@ -360,17 +360,31 @@ class AuraMoE(nn.Module):
         total = sum(sd[k].numel() for k in keys)
         target = total / shards
         bucket, acc, idx = {}, 0, 0
+        import gc
         for k in keys:
-            bucket[k] = sd[k].detach().cpu()
+            # БЕЗ .cpu()/.clone(): на CPU это и так те же тензоры, а копия
+            # добавляла к пику ещё 1.9 ГБ и давала OOM при сохранении
+            bucket[k] = sd[k]
             acc += sd[k].numel()
             if acc >= target and idx < shards - 1:
                 torch.save(bucket, f"{path}.shard{idx}")
-                bucket, acc, idx = {}, 0, idx + 1
+                bucket, acc = {}, 0
+                idx += 1
+                # сборка мусора + возврат памяти ОС: torch.save растит кучу,
+                # и без malloc_trim пик упирается в 3.77 ГБ (= OOM)
+                gc.collect()
+                try:
+                    import ctypes
+                    ctypes.CDLL("libc.so.6").malloc_trim(0)
+                except Exception:  # noqa: BLE001
+                    pass
         # last_shard — индекс ПОСЛЕДНЕГО записанного: small-модель может уложиться
         # в меньшее число шардов, и тогда written_shards нельзя брать как idx+1
         last_shard = idx if bucket else idx - 1
         if bucket:
             torch.save(bucket, f"{path}.shard{idx}")
+        del bucket
+        gc.collect()
         payload["written_shards"] = last_shard + 1
         meta_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False),
                              encoding="utf-8")
