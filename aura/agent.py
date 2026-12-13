@@ -327,7 +327,7 @@ class ProjectTools:
             return self.read_file(m.group(1))
 
         # «найди X» / «где используется X» / «поиск X»
-        m = re.search(r"(?:найди|где используется|где определён|поищи|поиск)\s+[«\"']?([^»\"'\n]+)", low)
+        m = re.search(r"(?:найди|где используется|где определён|поищи|поиск)\s+[«\"']?([^»\"'\n]+)", text, re.I)
         if m and not re.search(r"(в интернете|в сети|в базе|в знаниях|в документации)", low):
             q = m.group(1).strip()
             return self.search(q)
