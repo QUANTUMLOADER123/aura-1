@@ -406,13 +406,28 @@ class ProjectTools:
         funcs = [(n.name, [a.arg for a in n.args.args])
                  for n in tree.body if isinstance(n, _ast.FunctionDef)
                  and not n.name.startswith("_")]
+        methods: list[tuple[str, str, list[str]]] = []
         if not funcs:
+            # нет функций в корне — берём публичные методы классов
+            for cls in tree.body:
+                if isinstance(cls, _ast.ClassDef):
+                    for m in cls.body:
+                        if isinstance(m, _ast.FunctionDef) and not m.name.startswith("_"):
+                            methods.append((cls.name, m.name, [a.arg for a in m.args.args if a.arg != "self"]))
+        if not funcs and not methods:
             return ToolResult(False, "Генерация тестов",
-                              "Публичных функций в корне файла нет — нечего тестировать автоматически.")
+                              "Публичных функций и методов нет — нечего тестировать автоматически.")
         module = p.stem
         lines = [f'"""Автотесты для {self._rel(p)} — сгенерированы Aura по сигнатурам."""',
                  f"import pytest", "", f"from {module} import " + ", ".join(n for n, _ in funcs),
                  "", ""]
+        for cls_name, meth, margs in methods:
+            sig = ", ".join(margs) if margs else ""
+            lines += [f"def test_{cls_name.lower()}_{meth}_exists():",
+                      f"    \"\"\"Убеждаемся, что метод {meth} присутствует и вызываем.\"\"\"",
+                      f"    from {module} import {cls_name}",
+                      f"    assert callable(getattr({cls_name}, '{meth}', None))",
+                      "", ""]
         for name, args in funcs:
             if not args:
                 lines += [f"def test_{name}_smoke():",
@@ -433,11 +448,87 @@ class ProjectTools:
         res = self.write_file(out_rel, code)
         if not res.ok:
             return res
+        what = (f"Функции: {', '.join(n for n, _ in funcs)}" if funcs else
+                f"Методы классов: " + ", ".join(f"{c}.{m}" for c, m, _ in methods))
         return ToolResult(True, f"Тесты для `{self._rel(p)}` → `{out_rel}`",
-                          f"Функций: {len(funcs)} ({', '.join(n for n, _ in funcs)}).\n\n"
+                          f"{what}\n\n"
                           f"Запуск: `python -m pytest {out_rel} -q`\n\n"
                           f"⚠️ Это каркас: реальные случаи должен подтвердить человек — "
                           f"тест без данных только ловит падения, а не логику.")
+
+    # ------------------------------------------------------------- данные
+    def json_tool(self, path: str, action: str = "validate") -> ToolResult:
+        """Проверяет/форматирует JSON-файл или строку."""
+        import json as _json
+        raw = text = None
+        if path.startswith("{") or path.startswith("["):
+            text = path
+            label = "строка"
+        else:
+            p = self._resolve(path)
+            if p is None or not p.is_file():
+                return ToolResult(False, "JSON", f"Файл `{path}` не найден.")
+            text = p.read_text(encoding="utf-8", errors="replace")
+            label = self._rel(p)
+        try:
+            data = _json.loads(text)
+        except _json.JSONDecodeError as e:
+            return ToolResult(False, f"JSON: {label} — ошибка",
+                              f"Строка {e.lineno}, колонка {e.colno}: {e.msg}")
+        if action == "format":
+            out = _json.dumps(data, ensure_ascii=False, indent=2)
+            if label != "строка":
+                self.write_file(path, out + "\n")
+            return ToolResult(True, f"JSON: {label} — отформатирован",
+                              "```json\n" + out[:3000] + "\n```")
+        kind = type(data).__name__
+        n = len(data) if hasattr(data, "__len__") else "—"
+        keys = list(data)[:8] if isinstance(data, dict) else None
+        body = f"Валидный JSON: **{kind}**, элементов: {n}"
+        if keys:
+            body += "\nКлючи: " + ", ".join(f"`{k}`" for k in keys)
+        return ToolResult(True, f"JSON: {label} — валиден", body)
+
+    def diff_files(self, a: str, b: str) -> ToolResult:
+        """Сравнивает два файла проекта."""
+        pa, pb = self._resolve(a), self._resolve(b)
+        if pa is None or not pa.is_file() or pb is None or not pb.is_file():
+            return ToolResult(False, "Сравнение файлов", f"Нужны два существующих файла: `{a}`, `{b}`.")
+        d = _simple_diff(pa.read_text(encoding="utf-8", errors="replace"),
+                         pb.read_text(encoding="utf-8", errors="replace"))
+        if not d:
+            return ToolResult(True, f"`{self._rel(pa)}` и `{self._rel(pb)}`",
+                              "Файлы идентичны.")
+        return ToolResult(True, f"Различия `{self._rel(pa)}` ↔ `{self._rel(pb)}`", d)
+
+    def find_duplicates(self, ext: str = ".py", min_lines: int = 8) -> ToolResult:
+        """Ищет похожие блоки кода (кандидаты на рефакторинг)."""
+        import hashlib
+        blocks: dict[str, list[str]] = {}
+        for base, dirs, names in os.walk(self.root):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+            for name in names:
+                if not name.endswith(ext):
+                    continue
+                fp = Path(base) / name
+                try:
+                    lines = [ln.strip() for ln in fp.read_text(encoding="utf-8", errors="replace")
+                             .splitlines()]
+                except OSError:
+                    continue
+                for i in range(0, len(lines) - min_lines + 1):
+                    window = [ln for ln in lines[i:i + min_lines] if ln]
+                    if len(window) < min_lines or window[0].startswith(("#", "//", "@")):
+                        continue
+                    h = hashlib.sha1("\n".join(window).encode()).hexdigest()[:12]
+                    blocks.setdefault(h, []).append(f"{self._rel(fp)}:{i + 1}")
+        dups = {h: locs for h, locs in blocks.items() if len(locs) > 1}
+        if not dups:
+            return ToolResult(True, f"Дубликаты ({ext})", "Похожих блоков не найдено.")
+        rows = [f"{locs[0]}  ≡  " + ", ".join(locs[1:]) for locs in list(dups.values())[:15]]
+        return ToolResult(True, f"Похожие блоки: {len(dups)} (по {min_lines} строк)",
+                          "```\n" + "\n".join(rows) + "\n```\n\n"
+                          "Кандидаты на вынос в функцию — проверь глазами.")
 
     # ------------------------------------------------------------- git
     def git_status(self) -> ToolResult:
@@ -461,6 +552,10 @@ class ProjectTools:
         Возвращает None, если запрос не про работу с проектом.
         """
         low = text.lower().strip()
+
+        # «найди дубликаты кода» — до общего поиска, иначе фраза уйдёт в search()
+        if re.search(r"(дубликат\w*|повторяющ\w* (код|блок)|копипаст)", low):
+            return self.find_duplicates()
 
         # «объясни файл X» / «что делает X» — структурный разбор кода
         m = re.search(r"(?:объясни|опиши|разбери)\s+(?:файл\s+)?([\w./-]+\.\w+)", text, re.I)
@@ -511,6 +606,21 @@ class ProjectTools:
         # «какие TODO» / «что осталось сделать»
         if re.search(r"(todo|fixme|что\s+(осталось|не\s+сделано)|задач\w*\s+в\s+коде)", low):
             return self.find_todos()
+
+        # «проверь json» / «отформатируй json X»
+        m = re.search(r"(?:проверь|валидируй)\s+json\s+(?:файл\s+)?([\w./-]+\.json)", text, re.I)
+        if m:
+            return self.json_tool(m.group(1))
+        m = re.search(r"(?:отформатируй|форматируй|pretty)\s+(?:json\s+)?(?:файл\s+)?([\w./-]+\.json)",
+                      text, re.I)
+        if m:
+            return self.json_tool(m.group(1), action="format")
+
+        # «сравни файлы A и B»
+        m = re.search(r"(?:сравни|diff|разница)\s+(?:файлы?\s+)?([\w./-]+\.\w+)\s+(?:и|с|vs\.?)\s+"
+                      r"([\w./-]+\.\w+)", text, re.I)
+        if m:
+            return self.diff_files(m.group(1), m.group(2))
 
         # «напиши тесты для файла X»
         m = re.search(r"(?:напиши|сгенерируй|создай|сделай)\s+тест\w*\s+(?:для|к)\s+(?:файл\w*\s+)?"

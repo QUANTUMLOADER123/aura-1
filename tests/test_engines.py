@@ -530,3 +530,31 @@ def test_knowledge_core_data_ml_topics():
         out = knowledge_core.answer(q)
         assert out and needle.lower() in out.lower(), f"нет '{needle}' в ответе на {q}"
     assert len(knowledge_core.topics()) >= 37
+
+
+def test_agent_json_and_diff_tools(tmp_path):
+    """Валидация JSON с точной позицией ошибки, сравнение файлов."""
+    from aura.agent import ProjectTools
+    import json
+    (tmp_path / "ok.json").write_text('{"a": 1, "b": [2]}', encoding="utf-8")
+    (tmp_path / "bad.json").write_text('{"a": 1,}', encoding="utf-8")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("x = 2\n", encoding="utf-8")
+    t = ProjectTools(tmp_path)
+    assert t.try_handle("Проверь json ok.json").ok
+    bad = t.try_handle("Проверь json bad.json")
+    assert not bad.ok and "колонка" in bad.body
+    d = t.try_handle("Сравни файлы a.py и b.py")
+    assert d.ok and "```diff" in d.body and "x = 2" in d.body
+
+
+def test_agent_find_duplicates(tmp_path):
+    """Поиск копипасты находит одинаковые блоки."""
+    from aura.agent import ProjectTools
+    block = "    a = compute()\n    b = transform(a)\n    c = validate(b)\n    d = persist(c)\n" \
+            "    e = notify(d)\n    f = log(e)\n    g = audit(f)\n    return g\n"
+    (tmp_path / "x.py").write_text("def f1():\n" + block, encoding="utf-8")
+    (tmp_path / "y.py").write_text("def f2():\n" + block, encoding="utf-8")
+    t = ProjectTools(tmp_path)
+    r = t.try_handle("Найди дубликаты кода")
+    assert r.ok and "≡" in r.body
