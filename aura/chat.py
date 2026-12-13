@@ -145,11 +145,17 @@ class AuraChat:
         MoE 0.99B весит 1.98 ГБ; на 3.9 ГБ RAM его можно держать в чате только
         если рядом нет второй модели, поэтому dense при этом не грузим.
         """
-        ck = torch.load(checkpoint, map_location="cpu", mmap=True, weights_only=False)
-        arch = ck.get("arch", "dense") if isinstance(ck, dict) else "dense"
-        del ck
-        import gc
-        gc.collect()
+        # шардированный MoE описывает себя в <path>.json — крупный файл не трогаем
+        meta_path = Path(str(checkpoint) + ".json")
+        if meta_path.exists():
+            import json
+            arch = json.loads(meta_path.read_text(encoding="utf-8")).get("arch", "dense")
+        else:
+            ck = torch.load(checkpoint, map_location="cpu", mmap=True, weights_only=False)
+            arch = ck.get("arch", "dense") if isinstance(ck, dict) else "dense"
+            del ck
+            import gc
+            gc.collect()
         if arch == "moe":
             from .moe import AuraMoE
             self.model = AuraMoE.from_checkpoint(checkpoint, map_location=self.device)

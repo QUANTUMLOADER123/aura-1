@@ -109,7 +109,10 @@ def main() -> int:
     cfg = MoEConfig(vocab_size=16384, d_model=args.d_model, n_layer=args.n_layer,
                     expert_dim=args.expert_dim, max_seq_len=args.seq_len)
 
-    if args.resume and Path(args.resume).exists():
+    # чекпоинт шардирован: самого <path> может не быть, метаданные в <path>.json
+    resume_ok = bool(args.resume) and (Path(args.resume).exists()
+                                       or Path(str(args.resume) + ".json").exists())
+    if resume_ok:
         model = AuraMoE.from_checkpoint(args.resume, map_location="cpu")
         start_step = 0
         print(f"[distill] resume: {args.resume}", flush=True)
@@ -124,7 +127,9 @@ def main() -> int:
     print(f"[distill] параметров {total / 1e9:.3f}B, активных {active / 1e6:.0f}M, "
           f"fp16 {total * 2 / 1e9:.2f} ГБ", flush=True)
     if rss_gb() > 3.0:
-        print("[distill] ВНИМАНИЕ: RSS близко к лимиту, уменьши --blocks", flush=True)
+        print(f"[distill] RSS {rss_gb():.2f} ГБ: запас до 3.9 ГБ небольшой. "
+              "Для resume это нормально — активации добавят ~0.3 ГБ. Если OOM: "
+              "--blocks 1 или --seq-len 64", flush=True)
 
     ds = TokenDataset(args.shard_dir)
     print(f"[distill] токенов в корпусе: {ds.total_tokens:,}", flush=True)

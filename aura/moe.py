@@ -23,6 +23,8 @@ Router обучается тем же градиентом (aux loss за бал
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -331,19 +333,82 @@ class AuraMoE(nn.Module):
         return torch.cat(new_tokens, dim=1) if new_tokens else out[:, :0]
 
     # ---------------------------------------------------------------- сохранение
-    def save(self, path: str, step: int = 0, extra: dict | None = None) -> None:
+    def save(self, path: str, step: int = 0, extra: dict | None = None,
+             shards: int = 8) -> None:
+        """Сохраняет чекпоинт шардами.
+
+        Один файл 1.9 ГБ при загрузке требует ~2.4 ГБ RSS (mmap-страницы + веса),
+        а без пейджинга это ровно потолок машины. Шарды грузятся по одному и
+        сразу освобождаются: пиковый RSS падает с 3.4 до ~2.4 ГБ.
+
+        Метаданные пишутся в <path>.json; сами тензоры — в <path>.shard{0..N-1}.
+        """
         payload = {
             "arch": "moe",
             "cfg": self.cfg.to_dict(),
             "dtype": str(self.dtype).replace("torch.", ""),
-            "model": self.state_dict(),
             "step": step,
+            "shards": shards,
             **(extra or {}),
         }
-        torch.save(payload, path)
+        import json
+        meta_path = Path(str(path) + ".json")
+        meta_path.parent.mkdir(parents=True, exist_ok=True)
+        sd = self.state_dict()
+        keys = list(sd.keys())
+        # режем по ключам так, чтобы шарды были примерно равны
+        total = sum(sd[k].numel() for k in keys)
+        target = total / shards
+        bucket, acc, idx = {}, 0, 0
+        for k in keys:
+            bucket[k] = sd[k].detach().cpu()
+            acc += sd[k].numel()
+            if acc >= target and idx < shards - 1:
+                torch.save(bucket, f"{path}.shard{idx}")
+                bucket, acc, idx = {}, 0, idx + 1
+        # last_shard — индекс ПОСЛЕДНЕГО записанного: small-модель может уложиться
+        # в меньшее число шардов, и тогда written_shards нельзя брать как idx+1
+        last_shard = idx if bucket else idx - 1
+        if bucket:
+            torch.save(bucket, f"{path}.shard{idx}")
+        payload["written_shards"] = last_shard + 1
+        meta_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False),
+                             encoding="utf-8")
+        # старые шарды сверх нового числа не должны читаться (иначе FileNotFound)
+        for stale in range(idx + 1, shards + 16):
+            extra = Path(f"{path}.shard{stale}")
+            if extra.exists():
+                extra.unlink()
 
     @classmethod
     def from_checkpoint(cls, path: str, map_location="cpu") -> "AuraMoE":
+        """Загрузка шардированного чекпоинта (или старым одним файлом)."""
+        meta_path = Path(str(path) + ".json")
+        if meta_path.exists():
+            import json
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if meta.get("arch") != "moe":
+                raise ValueError(f"это не MoE-чекпоинт: {path}")
+            dtype = {"float16": torch.float16,
+                     "bfloat16": torch.bfloat16}.get(meta.get("dtype", ""), torch.float32)
+            model = cls(MoEConfig.from_dict(meta["cfg"]), dtype=dtype)
+            n = int(meta.get("written_shards") or meta.get("shards") or 0)
+            own = model.state_dict()
+            with torch.no_grad():
+                for i in range(n):
+                    shard = torch.load(f"{path}.shard{i}", map_location="cpu",
+                                       weights_only=False)
+                    for key, src in shard.items():
+                        if key in own:
+                            own[key].copy_(src)
+                    del shard
+                    import gc
+                    gc.collect()
+            return model
+        return cls._load_single(path, map_location)
+
+    @classmethod
+    def _load_single(cls, path: str, map_location="cpu") -> "AuraMoE":
         """Загрузка без двойной копии.
 
         Файл 1.9 ГБ + модель 2.0 ГБ = 3.9 ГБ = вся RAM машины: обычный
@@ -377,6 +442,15 @@ class AuraMoE(nn.Module):
                 del src
         del sd, ck
         import gc
+        gc.collect()
+        # mmap держит страницы 1.9-ГБ файла в RSS: после копирования они не нужны.
+        # Без этого resume стартует с 2.4 ГБ модели + 0.9 ГБ страниц = 3.3 ГБ.
+        try:
+            import ctypes
+            libc = ctypes.CDLL("libc.so.6")
+            libc.malloc_trim(0)
+        except Exception:  # noqa: BLE001
+            pass
         gc.collect()
         return model
 
