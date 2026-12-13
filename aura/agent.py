@@ -33,6 +33,10 @@ FORBIDDEN_PATTERNS = [
     r"\bcurl\b", r"\bwget\b", r"\bssh\b", r"\bscp\b", r">\s*/dev/",
     r"git\s+push", r"git\s+reset\s+--hard", r"git\s+clean", r"git\s+checkout\s+\.",
     r"pip\s+install", r"npm\s+install", r"--force", r"sudo",
+    # произвольное исполнение кода в обход песочницы
+    r"python\d?\s+-c\b", r"python\d?\s+-m\s+(?!pytest\b|ruff\b|black\b|mypy\b|flake8\b|isort\b)\w",
+    r"node\s+-e\b", r"\beval\b", r"\bexec\b", r"bash\s+-c", r"sh\s+-c",
+    r">\s*\S+", r"\|\s*\S+",
 ]
 MAX_OUTPUT = 12000
 SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", "dist",
@@ -275,6 +279,20 @@ class ProjectTools:
         if m and not re.search(r"(в интернете|в сети|в базе|в знаниях|в документации)", low):
             q = m.group(1).strip()
             return self.search(q)
+
+        # «создай файл X с ...» / «запиши в X: ...» — с показом диффа
+        m = re.search(r"(?:создай|запиши|сохрани)\s+(?:файл\s+|в\s+файл\s+|в\s+)?([\w./-]+\.\w+)[ \t]*"
+                      r"(?:(?:с\s+)?(?:содержимым|текстом|кодом)[ \t]*)?[:—-]?[ \t]*(.+)$",
+                      text, re.I | re.DOTALL)
+        if m:
+            if self.readonly:
+                return ToolResult(False, "Запись файла",
+                                  "В этом режиме запись запрещена (только чтение).")
+            path, body = m.group(1), m.group(2)
+            mb = re.search(r"```\w*\n([\s\S]+?)```", body)
+            if mb:
+                body = mb.group(1)
+            return self.write_file(path, body if body.endswith("\n") else body + "\n")
 
         # «запусти тесты»
         if re.search(r"(запусти|прогони|проверь)\s+(все\s+)?тест", low) or low in ("тесты", "pytest"):

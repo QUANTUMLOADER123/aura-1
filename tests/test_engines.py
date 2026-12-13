@@ -361,3 +361,33 @@ def test_agent_readonly_mode():
     assert t.read_file("README.md").ok
     assert not t.write_file("x.txt", "data").ok
     assert not t.run("ls").ok
+
+
+def test_agent_blocks_code_injection():
+    """Обход песочницы через python -c / node -e / bash -c / пайпы запрещён."""
+    from aura.agent import ProjectTools
+    t = ProjectTools()
+    attacks = [
+        "python -c 'import os; os.system(\"id\")'",
+        "python3 -c print(1)",
+        "node -e 'process.exit()'",
+        "bash -c 'ls'",
+        "ls > /tmp/out",
+        "ls | grep aura",
+        "python -m http.server",
+    ]
+    for a in attacks:
+        assert not t.run(a).ok, f"пропущена инъекция: {a}"
+    # легитимное не сломано
+    assert t.run("git log --oneline -1").ok
+
+
+def test_agent_write_via_chat(tmp_path):
+    """«создай файл X» пишет файл и показывает дифф; в readonly — отказ."""
+    from aura.agent import ProjectTools
+    t = ProjectTools(tmp_path)
+    r = t.try_handle("Создай файл notes.md с содержимым: # Заметки")
+    assert r.ok and (tmp_path / "notes.md").read_text(encoding="utf-8").startswith("# Заметки")
+    assert "```diff" in r.body
+    ro = ProjectTools(tmp_path, readonly=True)
+    assert not ro.try_handle("Создай файл x.txt с содержимым: hi").ok
