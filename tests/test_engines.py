@@ -576,3 +576,31 @@ def test_knowledge_core_web_topics():
         out = knowledge_core.answer(q)
         assert out and needle.lower() in out.lower(), f"нет '{needle}' в ответе на {q}"
     assert len(knowledge_core.topics()) >= 44
+
+
+def test_knowledge_core_process_topics():
+    """Процессы разработки и инфраструктура отвечаются точно."""
+    from aura import knowledge_core
+    cases = {
+        "Как делать код-ревью?": "Blocker",
+        "Как настроить CI/CD?": "pipeline",
+        "Как уменьшить размер docker-образа?": "слой",
+        "Как правильно логировать?": "уровн",
+        "Что такое SLO?": "бюджет",
+        "Сколько тестов писать?": "пирамид",
+        "Что такое DDD?": "bounded context",
+    }
+    for q, needle in cases.items():
+        out = knowledge_core.answer(q)
+        assert out and needle.lower() in out.lower(), f"нет '{needle}' в ответе на {q}"
+    assert len(knowledge_core.topics()) >= 52
+
+
+def test_knowledge_precedence_over_action():
+    """Теория — знание, действие — генератор."""
+    from aura.chat import AuraChat
+    c = AuraChat(checkpoint=None, tokenizer_path="checkpoints/tokenizer_v2.json")
+    theory = c.answer("Как настроить CI/CD?", use_kb=True)
+    assert "pipeline" in theory.lower() or "CI" in theory[:100]
+    action = c.answer("Сделай CI для проекта", use_kb=True)
+    assert "```" in action  # генератор вернул конфиг

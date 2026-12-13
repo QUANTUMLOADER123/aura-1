@@ -336,6 +336,16 @@ class AuraChat:
                 self.session.add("user", user)
                 self.session.add("assistant", a)
                 return a
+        # фундаментальные знания: TCP, DNS, TLS, GC, замыкания, мьютексы, CAP, индексы,
+        # кэш, безопасность, фронтенд, процессы разработки — раньше reasoning/cigen/winsdk
+        a = knowledge_core.answer(user)
+        if a is not None:
+            # «сделай/сгенерируй CI» — это про действие, а не теорию: отдаём генератору
+            if re.search(r"(сделай|создай|сгенерируй|настрой|добавь)\s+(мне\s+)?"
+                         r"(ci|cd|docker|докер|pre.?commit|workflow)", user.lower()):
+                a = None
+            else:
+                return a
         # многосоставный вопрос → план и разбор по частям
         if re.search(r"(составь план|как сделать|как подойти|план действий|что нужно,? чтобы|"
                      r"с чего начать|спроектируй|спроектировать|реализуй|реализовать|"
@@ -356,11 +366,6 @@ class AuraChat:
             return a
         # Windows/системные рецепты с готовым кодом
         a = winsdk.answer(user)
-        if a is not None:
-            return a
-        # фундаментальные знания: TCP, DNS, TLS, GC, замыкания, мьютексы, CAP, индексы…
-        # идут раньше practices и KB: точное объяснение важнее похожего чанка
-        a = knowledge_core.answer(user)
         if a is not None:
             return a
         # инженерные практики: SOLID, рекурсия, тесты, SQL, безопасность, отладка…
