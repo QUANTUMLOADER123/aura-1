@@ -492,3 +492,22 @@ def test_agent_make_tests(tmp_path):
     assert r.ok
     out = (tmp_path / "tests" / "test_lib_auto.py").read_text(encoding="utf-8")
     assert "test_add_smoke" in out and "import pytest" in out
+
+
+def test_knowledge_core_architecture_topics():
+    """Архитектура, данные и безопасность отвечаются точно."""
+    from aura import knowledge_core
+    cases = {
+        "Что такое идемпотентность?": "повтор операции",
+        "Какие стратегии кэширования?": "cache-aside",
+        "Что такое transactional outbox?": "outbox",
+        "Когда нужны микросервисы?": "граница",
+        "Как защититься от SQL-инъекций?": "параметр",
+        "Как хранить пароли?": "argon2",
+        "Как работает rate limiting?": "token bucket",
+        "Как делать миграции без даунтайма?": "expand",
+    }
+    for q, needle in cases.items():
+        out = knowledge_core.answer(q)
+        assert out and needle.lower() in out.lower(), f"нет '{needle}' в ответе на {q}"
+    assert len(knowledge_core.topics()) >= 28
