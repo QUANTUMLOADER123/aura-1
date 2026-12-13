@@ -137,8 +137,14 @@ def main() -> int:
                                        or Path(str(args.resume) + ".json").exists())
     if resume_ok:
         model = AuraMoE.from_checkpoint(args.resume, map_location="cpu")
+        # номер шага берём из <path>.json: иначе лог врёт («шаг 20» после 100
+        # пройденных) и --steps считается от нуля, а не от прогресса
+        meta_path = Path(str(args.resume) + ".json")
         start_step = 0
-        print(f"[distill] resume: {args.resume}", flush=True)
+        if meta_path.exists():
+            import json
+            start_step = int(json.loads(meta_path.read_text(encoding="utf-8")).get("step", 0))
+        print(f"[distill] resume: {args.resume} (шаг {start_step})", flush=True)
     else:
         t0 = time.time()
         model = AuraMoE(cfg, dtype=torch.float16)
