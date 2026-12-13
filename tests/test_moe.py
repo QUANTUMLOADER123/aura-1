@@ -300,3 +300,52 @@ class TestTokenizerUnderscore:
         from aura.tokenizer import PATTERN_V1
         pieces = [m.group(0) for m in PATTERN_V1.finditer("_")]
         assert pieces == ["_"], f"паттерн потерял подчёркивание: {pieces}"
+
+
+class TestDistillKL:
+    """KL-дистилляция: логика мягких меток должна быть корректной.
+
+    Проверяем математику на синтетике — без загрузки 1B.
+    """
+
+    def _kl(self, s_logits, t_idx, t_p, temperature=1.5):
+        import torch.nn.functional as F
+        s_logp = F.log_softmax(s_logits.float() / temperature, dim=-1)
+        s_top = s_logp.gather(-1, t_idx)
+        t_logp = (t_p / t_p.sum(-1, keepdim=True)).log()
+        return (t_p * (t_logp - s_top)).sum(-1).mean()
+
+    def test_kl_nonnegative(self):
+        torch.manual_seed(0)
+        V, S, K = 64, 4, 8
+        s_logits = torch.randn(1, S, V)
+        t_idx = torch.randint(0, V, (1, S, K))
+        t_p = torch.rand(1, S, K)
+        kl = self._kl(s_logits, t_idx, t_p)
+        assert kl.item() >= 0, "KL-дивергенция не бывает отрицательной"
+
+    def test_kl_zero_when_matching(self):
+        # если student повторяет teacher на тех же K позициях, KL -> 0
+        torch.manual_seed(0)
+        V, S, K = 64, 4, 8
+        t_idx = torch.randint(0, V, (1, S, K))
+        t_p = torch.rand(1, S, K)
+        t_logp = (t_p / t_p.sum(-1, keepdim=True)).log()
+        # логиты = только эти K позиций с нужными весами, остальное -1e4
+        s_logits = torch.full((1, S, V), -1e4)
+        s_logits.scatter_(-1, t_idx, t_logp * 1.5)   # делим на T=1.5 обратно
+        kl = self._kl(s_logits, t_idx, t_p)
+        assert kl.item() < 0.6, f"при совпадении KL должен быть мал, а не {kl.item():.2f}"
+
+    def test_kl_positive_when_wrong(self):
+        torch.manual_seed(0)
+        V, S, K = 64, 4, 8
+        t_idx = torch.randint(0, V, (1, S, K))
+        t_p = torch.rand(1, S, K)
+        t_logp = (t_p / t_p.sum(-1, keepdim=True)).log()
+        # student ставит массу на ДРУГИЕ позиции
+        s_logits = torch.full((1, S, V), -1e4)
+        wrong_idx = torch.randint(0, V, (1, S, K))
+        s_logits.scatter_(-1, wrong_idx, torch.zeros(1, S, K))
+        kl = self._kl(s_logits, t_idx, t_p)
+        assert kl.item() > 1.0, "несовпадение должно давать заметный KL"
