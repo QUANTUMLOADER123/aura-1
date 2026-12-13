@@ -1,0 +1,290 @@
+"""Агентские инструменты Aura: работа с реальным проектом на диске.
+
+Маленькая модель не может «знать всё», но может **делать** — как агент:
+прочитать файл, найти по коду, поправить, запустить тесты, посмотреть git.
+Здесь собраны безопасные инструменты с границами (корень проекта, лимиты,
+белый список команд) и единый интерфейс для чата.
+
+Ключевая идея: модель/правила выбирают инструмент по намерению пользователя,
+а исполняет его проверенный код здесь. Так Aura работает с твоим репозиторием,
+а не выдумывает ответ.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Что можно запускать: только безопасные команды разработки.
+ALLOWED_CMDS = {
+    "pytest", "python", "python3", "ruff", "black", "mypy", "flake8", "isort",
+    "git", "npm", "node", "go", "cargo", "make", "ls", "cat", "head", "tail",
+    "wc", "grep", "find", "tree", "du", "df", "which", "pip",
+}
+# Опасные подкоманды/флаги, которые запрещены даже внутри разрешённых
+FORBIDDEN_PATTERNS = [
+    r"\brm\b", r"\bmv\b", r"\bdd\b", r"\bmkfs", r"\bshutdown", r"\breboot",
+    r"\bcurl\b", r"\bwget\b", r"\bssh\b", r"\bscp\b", r">\s*/dev/",
+    r"git\s+push", r"git\s+reset\s+--hard", r"git\s+clean", r"git\s+checkout\s+\.",
+    r"pip\s+install", r"npm\s+install", r"--force", r"sudo",
+]
+MAX_OUTPUT = 12000
+SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", "dist",
+             "build", ".pytest_cache", ".mypy_cache", ".ruff_cache", "data",
+             "checkpoints", "logs"}
+
+
+@dataclass
+class ToolResult:
+    ok: bool
+    title: str
+    body: str
+    duration_ms: float = 0.0
+
+    def render(self) -> str:
+        icon = "✅" if self.ok else "❌"
+        return f"{icon} **{self.title}**\n\n{self.body}"
+
+
+class ProjectTools:
+    """Инструменты над репозиторием: файлы, поиск, тесты, git, команды."""
+
+    def __init__(self, root: str | Path | None = None) -> None:
+        self.root = Path(root).resolve() if root else ROOT
+
+    # ------------------------------------------------------------- границы
+    def _resolve(self, path: str) -> Path | None:
+        """Путь внутри проекта; выйти за корень нельзя."""
+        p = (self.root / path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
+        try:
+            p.relative_to(self.root)
+        except ValueError:
+            return None
+        return p
+
+    def _rel(self, p: Path) -> str:
+        try:
+            return str(p.relative_to(self.root))
+        except ValueError:
+            return str(p)
+
+    # ------------------------------------------------------------- файлы
+    def read_file(self, path: str, start: int = 1, limit: int = 200) -> ToolResult:
+        t0 = time.perf_counter()
+        p = self._resolve(path)
+        if p is None:
+            return ToolResult(False, "Чтение файла", f"`{path}` вне корня проекта.")
+        if not p.exists() or not p.is_file():
+            return ToolResult(False, "Чтение файла", f"Файл `{path}` не найден.")
+        try:
+            lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as e:
+            return ToolResult(False, "Чтение файла", f"Ошибка: {e}")
+        chunk = lines[start - 1:start - 1 + limit]
+        body = "\n".join(f"{start + i:>4} │ {ln}" for i, ln in enumerate(chunk))
+        more = "" if start - 1 + limit >= len(lines) else \
+            f"\n\n… ещё {len(lines) - (start - 1 + limit)} строк"
+        return ToolResult(True, f"`{self._rel(p)}` — строки {start}–{start - 1 + len(chunk)} из {len(lines)}",
+                          f"```\n{body}{more}\n```", (time.perf_counter() - t0) * 1000)
+
+    def write_file(self, path: str, content: str) -> ToolResult:
+        p = self._resolve(path)
+        if p is None:
+            return ToolResult(False, "Запись файла", f"`{path}` вне корня проекта.")
+        old = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+        diff = _simple_diff(old, content)
+        return ToolResult(True, f"Записан `{self._rel(p)}` ({len(content)} симв.)",
+                          diff or "(содержимое не изменилось)")
+
+    def list_dir(self, path: str = ".", depth: int = 1) -> ToolResult:
+        p = self._resolve(path)
+        if p is None or not p.is_dir():
+            return ToolResult(False, "Список файлов", f"`{path}` — не папка в проекте.")
+        rows: list[str] = []
+        base_depth = len(p.parts)
+
+        def walk(d: Path, level: int) -> None:
+            if level > depth:
+                return
+            try:
+                entries = sorted(d.iterdir(), key=lambda x: (x.is_file(), x.name.lower()))
+            except OSError:
+                return
+            for e in entries:
+                if e.name in SKIP_DIRS or e.name.startswith("."):
+                    continue
+                rel = e.relative_to(p)
+                if e.is_dir():
+                    rows.append("  " * (len(rel.parts) - 1) + f"📁 {rel.name}/")
+                    walk(e, level + 1)
+                else:
+                    size = e.stat().st_size
+                    rows.append("  " * (len(rel.parts) - 1) + f"· {rel.name} ({_human(size)})")
+
+        walk(p, 1)
+        if not rows:
+            return ToolResult(False, "Список файлов", "Пусто.")
+        shown = rows[:200]
+        more = "" if len(rows) <= 200 else f"\n… и ещё {len(rows) - 200} объектов"
+        return ToolResult(True, f"`{self._rel(p)}/` — {len(rows)} объектов",
+                          "```\n" + "\n".join(shown) + more + "\n```")
+
+    # ------------------------------------------------------------- поиск
+    def search(self, query: str, pattern: str | None = None, max_hits: int = 40) -> ToolResult:
+        """Поиск строки/регекса по файлам проекта."""
+        rx = re.compile(pattern or re.escape(query), re.I)
+        hits: list[str] = []
+        files = 0
+        for base, dirs, names in os.walk(self.root):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+            for name in names:
+                if not name.endswith((".py", ".md", ".txt", ".json", ".toml", ".yaml", ".yml",
+                                      ".js", ".ts", ".go", ".rs", ".html", ".css", ".sh")):
+                    continue
+                fp = Path(base) / name
+                if fp.stat().st_size > 1_500_000:
+                    continue
+                files += 1
+                try:
+                    for i, line in enumerate(fp.read_text(encoding="utf-8", errors="replace")
+                                             .splitlines(), 1):
+                        if rx.search(line):
+                            hits.append(f"{self._rel(fp)}:{i}: {line.strip()[:160]}")
+                            if len(hits) >= max_hits:
+                                break
+                except OSError:
+                    continue
+                if len(hits) >= max_hits:
+                    break
+            if len(hits) >= max_hits:
+                break
+        if not hits:
+            return ToolResult(False, f"Поиск «{query}»", f"В {files} файлах ничего не найдено.")
+        return ToolResult(True, f"Поиск «{query}» — {len(hits)} совпадений",
+                          "```\n" + "\n".join(hits) + "\n```")
+
+    # ------------------------------------------------------------- команды
+    def run(self, command: str, timeout: float = 120.0) -> ToolResult:
+        """Запускает безопасную команду разработки в корне проекта."""
+        t0 = time.perf_counter()
+        lowered = command.lower()
+        for bad in FORBIDDEN_PATTERNS:
+            if re.search(bad, lowered):
+                return ToolResult(False, "Запуск команды",
+                                  f"Команда отклонена: содержит запрещённое `{bad}`.")
+        try:
+            parts = shlex.split(command)
+        except ValueError as e:
+            return ToolResult(False, "Запуск команды", f"Не разобрать команду: {e}")
+        if not parts:
+            return ToolResult(False, "Запуск команды", "Пустая команда.")
+        first = Path(parts[0]).name
+        if first not in ALLOWED_CMDS:
+            return ToolResult(False, "Запуск команды",
+                              f"`{first}` не в списке разрешённых ({', '.join(sorted(ALLOWED_CMDS))}).")
+        try:
+            proc = subprocess.run(parts, cwd=self.root, capture_output=True, text=True,
+                                  timeout=timeout, check=False)
+        except subprocess.TimeoutExpired:
+            return ToolResult(False, "Запуск команды", f"Таймаут {timeout:.0f} с.")
+        except FileNotFoundError:
+            return ToolResult(False, "Запуск команды", f"`{first}` не установлен.")
+        out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
+        out = out.strip()
+        if len(out) > MAX_OUTPUT:
+            out = out[:MAX_OUTPUT // 2] + "\n… (обрезано) …\n" + out[-MAX_OUTPUT // 2:]
+        dt = (time.perf_counter() - t0) * 1000
+        ok = proc.returncode == 0
+        title = f"`{command}` — код {proc.returncode}"
+        return ToolResult(ok, title, f"```\n{out or '(пусто)'}\n```", dt)
+
+    # ------------------------------------------------------------- git
+    def git_status(self) -> ToolResult:
+        return self.run("git status --short --branch")
+
+    def git_diff(self, path: str | None = None) -> ToolResult:
+        cmd = f"git diff --stat {path}" if path else "git diff --stat"
+        return self.run(cmd)
+
+    def git_log(self, n: int = 10) -> ToolResult:
+        return self.run(f"git log --oneline -{n}")
+
+    # ------------------------------------------------------------- тесты
+    def run_tests(self, target: str = "tests/", extra: str = "-q") -> ToolResult:
+        return self.run(f"python -m pytest {target} {extra}".strip(), timeout=300)
+
+    # ------------------------------------------------------------- намерения
+    def try_handle(self, text: str) -> ToolResult | None:
+        """Понимает намерение пользователя и выполняет соответствующий инструмент.
+
+        Возвращает None, если запрос не про работу с проектом.
+        """
+        low = text.lower().strip()
+
+        # «покажи файл X» / «что в файле X»
+        m = re.search(r"(?:покажи|прочитай|открой|что в|посмотри)\s+(?:файл\s+)?"
+                      r"([\w./-]+\.\w+)", low)
+        if m:
+            return self.read_file(m.group(1))
+
+        # «найди X» / «где используется X» / «поиск X»
+        m = re.search(r"(?:найди|где используется|где определён|поищи|поиск)\s+[«\"']?([^»\"'\n]+)", low)
+        if m and not re.search(r"(в интернете|в сети|в базе|в знаниях|в документации)", low):
+            q = m.group(1).strip()
+            return self.search(q)
+
+        # «запусти тесты»
+        if re.search(r"(запусти|прогони|проверь)\s+(все\s+)?тест", low) or low in ("тесты", "pytest"):
+            return self.run_tests()
+
+        # «git status» / «что изменилось» / «последние коммиты»
+        if re.search(r"(git\s+status|что изменилось|какие изменения|статус git|git\s+статус)", low):
+            return self.git_status()
+        if re.search(r"(последние коммиты|git\s+log|история коммитов|что коммитил)", low):
+            return self.git_log()
+        if re.search(r"(git\s+diff|покажи diff|дифф|что поменялось в коде)", low):
+            return self.git_diff()
+
+        # «покажи структуру» / «дерево проекта»
+        if re.search(r"(структур\w+\s+(проекта|репозитория|папки|каталога)|дерево\s+(проекта|файлов)|"
+                     r"список файлов|что в проекте)", low):
+            target = "."
+            m2 = re.search(r"(?:в|папк[еи]\s+)([\w./-]+)", low)
+            if m2:
+                target = m2.group(1)
+            return self.list_dir(target, depth=2)
+
+        # «запусти <разрешённую команду>»
+        m = re.search(r"(?:запусти|выполни)\s+`?([a-z][\w./-]*(?:\s+[-\w./=]+)*)`?$", low)
+        if m and Path(m.group(1).split()[0]).name in ALLOWED_CMDS:
+            return self.run(m.group(1))
+
+        return None
+
+
+def _human(size: int) -> str:
+    for unit in ("Б", "КБ", "МБ", "ГБ"):
+        if size < 1024:
+            return f"{size:.0f} {unit}"
+        size //= 1024
+    return f"{size} ТБ"
+
+
+def _simple_diff(old: str, new: str, context: int = 2) -> str:
+    """Короткий unified-дифф без внешних зависимостей."""
+    import difflib
+    if old == new:
+        return ""
+    diff = list(difflib.unified_diff(old.splitlines(), new.splitlines(),
+                                     fromfile="было", tofile="стало", lineterm="", n=context))
+    if not diff:
+        return ""
+    return "```diff\n" + "\n".join(diff[:120]) + ("\n…" if len(diff) > 120 else "") + "\n```"

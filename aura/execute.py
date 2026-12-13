@@ -23,6 +23,19 @@ SAFE_MODULES = {
     "math", "cmath", "random", "statistics", "itertools", "functools", "collections",
     "heapq", "bisect", "re", "json", "string", "decimal", "fractions", "datetime",
     "typing", "dataclasses", "enum", "abc", "copy", "textwrap", "unicodedata", "time",
+    # для реальных задач: csv/логирование/pathlib (только чтение-осмотр, без сети)
+    "csv", "io", "logging", "pathlib", "sys", "os", "hashlib", "base64",
+    "uuid", "struct", "array", "queue", "threading", "contextlib", "operator",
+    "pprint", "traceback", "warnings", "glob", "shutil", "tempfile", "zipfile",
+}
+
+# os/shutil/tempfile разрешены, но опасные функции в них отсекаются ниже
+BLOCKED_ATTRS = {
+    ("os", "system"), ("os", "popen"), ("os", "remove"), ("os", "unlink"),
+    ("os", "rmdir"), ("os", "removedirs"), ("os", "rename"), ("os", "replace"),
+    ("os", "kill"), ("os", "fork"), ("os", "execv"), ("os", "execvp"),
+    ("shutil", "rmtree"), ("shutil", "move"), ("shutil", "copy"), ("shutil", "copy2"),
+    ("subprocess", "run"), ("subprocess", "Popen"), ("subprocess", "call"),
 }
 
 # Имена, которые нельзя вызывать: выход, исполнение, файлы
@@ -88,6 +101,9 @@ def check_ast(tree: ast.AST) -> str | None:
                 return f"вызов '{fn.id}' запрещён в песочнице"
         if isinstance(node, ast.Attribute) and node.attr in ("system", "popen", "spawn", "fork"):
             return f"метод '{node.attr}' запрещён в песочнице"
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            if (node.value.id, node.attr) in BLOCKED_ATTRS:
+                return f"'{node.value.id}.{node.attr}' запрещён в песочнице"
     return None
 
 
@@ -112,11 +128,26 @@ def run_python(code: str, timeout: float = 5.0, max_output: int = 20000) -> Exec
         return ExecutionResult(False, error=problem)
 
     # Собираем безопасное окружение
+    # sys.stdin подменяем: реальный stdin может быть закрыт (сервер/pytest)
+    import sys as _sys_mod
+
+    class _SandboxedSys:
+        """Прокси к sys, но stdin всегда читается как пустая строка."""
+
+        def __getattr__(self, item):
+            if item == "stdin":
+                return io.StringIO("")
+            return getattr(_sys_mod, item)
+
+    sandboxed_sys = _SandboxedSys()
     safe_builtins = {k: v for k, v in vars(builtins).items() if k not in FORBIDDEN_NAMES}
     safe_builtins["__import__"] = _safe_import
     safe_builtins["open"] = _blocked_open
     env = types.ModuleType("__main__")
     env.__dict__.update({"__builtins__": safe_builtins, "__name__": "__main__"})
+    _orig_sys = _sys_mod.modules.get("sys")
+    # подменяем sys в кэше модулей на время исполнения
+    _sys_mod.modules["sys"] = sandboxed_sys  # type: ignore[assignment]
 
     buf_out, buf_err = io.StringIO(), io.StringIO()
     result_repr = ""
@@ -159,6 +190,7 @@ def run_python(code: str, timeout: float = 5.0, max_output: int = 20000) -> Exec
                                stderr=buf_err.getvalue()[:max_output],
                                error="\n".join(lines)[-1800:])
     finally:
+        _sys_mod.modules["sys"] = _orig_sys  # type: ignore[assignment]
         if in_main:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, old_handler)

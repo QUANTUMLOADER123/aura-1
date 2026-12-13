@@ -18,6 +18,7 @@ import torch
 
 from .backend import BackendError, OllamaBackend, OpenAICompatBackend
 from .cigen import try_answer as ci_answer
+from .agent import ProjectTools
 from .code_master import small_talk
 from .code_master import try_answer as code_answer
 from . import practices, reasoning, winsdk
@@ -94,10 +95,11 @@ _FN_TESTS = {
     "factorial": [("{f}(0)", "1"), ("{f}(1)", "1"), ("{f}(5)", "120"), ("{f}(6)", "720")],
     "is_palindrome": [("{f}('шалаш')", "True"), ("{f}('привет')", "False")],
     "fib": [("{f}(0)", "0"), ("{f}(1)", "1"), ("{f}(10)", "55")],
+    "gcd": [("{f}(12, 8)", "4"), ("{f}(17, 5)", "1"), ("{f}(100, 75)", "25")],
 }
 
 # эти функции модель выучила на реальном коде и воспроизводит корректно
-_MODEL_READY_FNS = {"is_prime", "factorial", "is_palindrome", "fib"}
+_MODEL_READY_FNS = {"is_prime", "factorial", "is_palindrome", "fib", "gcd"}
 
 class AuraChat:
     def __init__(self, checkpoint: str | None = None, tokenizer_path: str | None = None,
@@ -123,6 +125,7 @@ class AuraChat:
         self.toolbox = ToolBox()
         self.backend = None
         self.backend_name = None
+        self.project = ProjectTools(root)
         self._init_backend(root)
 
     def _init_backend(self, root: Path) -> None:
@@ -291,6 +294,26 @@ class AuraChat:
                 self.session.add("user", user)
                 self.session.add("assistant", code_out)
                 return code_out
+        # «напиши скрипт/программу, который...» — автономный решатель с проверкой запуском
+        if re.search(r"(напиши|сделай|создай|нужен|нужна|нужно)\s+"
+                     r"(скрипт|программ\w*|утилит\w*|инструмент)", user.lower()):
+            from .solver import can_solve, solve
+            if can_solve(user):
+                rep = solve(user)
+                self.session.add("user", user)
+                self.session.add("assistant", rep.render())
+                return rep.render()
+        # работа с реальным проектом: файлы, поиск, тесты, git
+        try:
+            tool_res = self.project.try_handle(user)
+        except Exception as exc:  # noqa: BLE001 - инструмент не должен ронять чат
+            print(f"[chat] инструмент упал: {exc}")
+            tool_res = None
+        if tool_res is not None:
+            out = tool_res.render()
+            self.session.add("user", user)
+            self.session.add("assistant", out)
+            return out
         # «напиши/реализуй функцию X» — точный шаблон движка (30 проверенных функций)
         if re.search(r"(напиши|реализуй|сгенерируй|покажи|создай)\s+(?:мне\s+)?"
                      r"(?:функци\w*|класс|метод|скрипт|код|алгоритм|реверс\w*|сортировк\w*|"
@@ -375,8 +398,9 @@ class AuraChat:
         if name not in _MODEL_READY_FNS:
             return None   # неизвестную функцию модель придумывает — лучше шаблон движка
         arg = "s" if name in ("reverse_string", "is_palindrome", "count_vowels", "word_lengths") else \
-              ("lst" if name in ("sort_list", "find_max", "find_min", "unique_items", "bubble_sort",
-                                 "binary_search") else "n")
+              ("a, b" if name == "gcd" else
+               ("lst" if name in ("sort_list", "find_max", "find_min", "unique_items", "bubble_sort",
+                                  "binary_search") else "n"))
         prompt = f"def {name}({arg}):"
         ids = self.tokenizer.encode(prompt, allow_special=False)
         ids = ids[-(self.model.cfg.max_seq_len - 300):]

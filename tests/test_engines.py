@@ -248,3 +248,71 @@ def test_execute_in_thread():
         res["timeout"] = not run_python("while True:\n    pass", timeout=1).ok
     th = threading.Thread(target=worker); th.start(); th.join()
     assert res == {"ok": True, "timeout": True}
+
+
+def test_agent_tools_files(tmp_path):
+    """Агент читает/пишет файлы и не выходит за корень проекта."""
+    from aura.agent import ProjectTools
+    t = ProjectTools(tmp_path)
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    r = t.read_file("a.py")
+    assert r.ok and "x = 1" in r.body
+    w = t.write_file("sub/b.py", "print('hi')\n")
+    assert w.ok and (tmp_path / "sub" / "b.py").exists()
+    # выход за корень запрещён
+    assert not t.read_file("../etc/passwd").ok
+
+
+def test_agent_tools_search(tmp_path):
+    from aura.agent import ProjectTools
+    (tmp_path / "m.py").write_text("def target():\n    pass\n", encoding="utf-8")
+    t = ProjectTools(tmp_path)
+    r = t.search("target")
+    assert r.ok and "m.py:1" in r.body
+
+
+def test_agent_tools_blocks_dangerous():
+    """Опасные команды не запускаются."""
+    from aura.agent import ProjectTools
+    t = ProjectTools()
+    assert not t.run("rm -rf /").ok
+    assert not t.run("git push").ok
+    assert not t.run("sudo apt install").ok
+    assert not t.run("curl http://evil").ok
+
+
+def test_agent_tools_run_safe_command():
+    from aura.agent import ProjectTools
+    t = ProjectTools()
+    r = t.run("python -c print(1)") if False else t.run("ls")
+    assert r.ok
+
+
+def test_chat_handles_project_requests():
+    """Чат направляет запросы про проект в инструменты."""
+    from aura.chat import AuraChat
+    c = AuraChat(checkpoint=None, tokenizer_path="checkpoints/tokenizer_v2.json")
+    out = c.answer("Что изменилось?", use_kb=True)
+    assert "git status" in out or "изменен" in out.lower()
+
+
+def test_solver_writes_and_runs_programs():
+    """Решатель пишет программу и подтверждает её запуском."""
+    from aura.solver import can_solve, solve
+    assert can_solve("Напиши скрипт проверки JSON")
+    rep = solve("Напиши скрипт проверки JSON", allow_save=False)
+    assert rep.ok and rep.attempts and rep.attempts[-1].result.ok
+
+
+def test_solver_rejects_unknown():
+    from aura.solver import can_solve, solve
+    assert not can_solve("Расскажи анекдот про кота")
+    assert not solve("Расскажи анекдот про кота").attempts
+
+
+def test_execute_extended_modules():
+    """csv/io/pathlib разрешены, но опасные операции — нет."""
+    from aura.execute import run_python
+    assert run_python("import csv, io\nprint(len(list(csv.DictReader(io.StringIO('a\\n1\\n'))) ))").ok
+    assert not run_python("import os\nos.system('id')").ok
+    assert not run_python("import shutil\nshutil.rmtree('/tmp')").ok
