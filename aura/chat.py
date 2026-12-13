@@ -115,7 +115,8 @@ _MODEL_READY_FNS = {"is_prime", "factorial", "is_palindrome", "fib", "gcd",
 
 class AuraChat:
     def __init__(self, checkpoint: str | None = None, tokenizer_path: str | None = None,
-                 kb_path: str | None = None, device: str | None = None) -> None:
+                 kb_path: str | None = None, device: str | None = None,
+                 readonly_tools: bool = False) -> None:
         self.device = torch.device(device) if device else self._auto_device()
         root = Path(__file__).resolve().parent.parent
         self.tokenizer = BPETokenizer.load(tokenizer_path or root / "checkpoints" / "tokenizer.json")
@@ -137,7 +138,7 @@ class AuraChat:
         self.toolbox = ToolBox()
         self.backend = None
         self.backend_name = None
-        self.project = ProjectTools(root)
+        self.project = ProjectTools(root, readonly=readonly_tools)
         self._init_backend(root)
 
     def _init_backend(self, root: Path) -> None:
@@ -327,9 +328,8 @@ class AuraChat:
             self.session.add("assistant", out)
             return out
         # «напиши/реализуй функцию X» — точный шаблон движка (30 проверенных функций)
-        if re.search(r"(напиши|написать|реализуй|сгенерируй|покажи|создай)\s+(?:мне\s+)?"
-                     r"(?:функци\w*|класс|метод|скрипт|код|алгоритм|реверс\w*|сортировк\w*|"
-                     r"поиск\w*|подсч[её]т\w*|проверк\w*|сумм\w*|пересечен\w*|объединен\w*|чётн\w*|четн\w*|нечётн\w*|нечетн\w*|реверс\w*)", user.lower()):
+        if re.search(r"(напиши|написать|реализуй|реализовать|сгенерируй|покажи|создай|"
+                     r"напишите|сделай)\b", user.lower()):
             a = code_answer(user)
             if a is not None:
                 self.session.add("user", user)

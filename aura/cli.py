@@ -96,6 +96,41 @@ def cmd_tests(args) -> None:
     print(code)
 
 
+def cmd_do(args) -> None:
+    """Агентский режим: выполняет задачу инструментами и показывает результат."""
+    from .chat import AuraChat
+    chat = AuraChat(checkpoint=args.checkpoint, tokenizer_path=args.tokenizer)
+    out = chat.answer(args.task, use_kb=not args.no_kb)
+    print(out)
+
+
+def cmd_agent(args) -> None:
+    """Прямые инструменты агента без модели: файлы, поиск, git, команды."""
+    from .agent import ProjectTools
+    t = ProjectTools(args.root)
+    act = args.action
+    if act == "read":
+        r = t.read_file(args.target or "", start=args.start, limit=args.limit)
+    elif act == "find":
+        r = t.search(args.query or args.target or "")
+    elif act == "ls":
+        r = t.list_dir(args.target or ".", depth=args.depth)
+    elif act == "run":
+        r = t.run(args.target or "")
+    elif act == "status":
+        r = t.git_status()
+    elif act == "log":
+        r = t.git_log()
+    elif act == "diff":
+        r = t.git_diff(args.target)
+    elif act == "test":
+        r = t.run_tests(args.target or "tests/")
+    else:
+        print("неизвестное действие; доступно: read/find/ls/run/status/log/diff/test")
+        return
+    print(r.render())
+
+
 def cmd_ci(args) -> None:
     import sys as _sys
     from . import cigen
@@ -122,6 +157,23 @@ def main(argv: list[str] | None = None) -> None:
     ci.add_argument("--path", default=".")
     ci.add_argument("--write", action="store_true")
     ci.set_defaults(func=cmd_ci)
+
+    p_do = sub.add_parser("do", help="выполнить задачу агентским способом")
+    p_do.add_argument("task", help="что сделать")
+    p_do.add_argument("--checkpoint", default=None)
+    p_do.add_argument("--tokenizer", default=None)
+    p_do.add_argument("--no-kb", action="store_true")
+    p_do.set_defaults(func=cmd_do)
+
+    p_ag = sub.add_parser("agent", help="прямые инструменты: read/find/ls/run/status/log/diff/test")
+    p_ag.add_argument("action", choices=["read", "find", "ls", "run", "status", "log", "diff", "test"])
+    p_ag.add_argument("target", nargs="?", default=None, help="файл/команда/путь")
+    p_ag.add_argument("--query", default=None, help="что искать (find)")
+    p_ag.add_argument("--root", default=None, help="корень проекта")
+    p_ag.add_argument("--start", type=int, default=1)
+    p_ag.add_argument("--limit", type=int, default=200)
+    p_ag.add_argument("--depth", type=int, default=2)
+    p_ag.set_defaults(func=cmd_agent)
 
     for name, fn in [("chat", cmd_chat), ("ask", cmd_ask), ("search", cmd_search)]:
         sp = sub.add_parser(name)

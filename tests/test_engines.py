@@ -316,3 +316,17 @@ def test_execute_extended_modules():
     assert run_python("import csv, io\nprint(len(list(csv.DictReader(io.StringIO('a\\n1\\n'))) ))").ok
     assert not run_python("import os\nos.system('id')").ok
     assert not run_python("import shutil\nshutil.rmtree('/tmp')").ok
+
+
+def test_cli_agent_commands():
+    """CLI: agent ls/status и do выполняются без ошибок."""
+    import subprocess
+    def run(*a):
+        return subprocess.run([sys.executable, "-m", "aura.cli", *a], cwd=ROOT,
+                              capture_output=True, text=True, timeout=120)
+    r = run("agent", "ls", ".", "--depth", "1")
+    assert r.returncode == 0 and "aura/" in r.stdout
+    r = run("agent", "status")
+    assert r.returncode == 0 and "git status" in r.stdout
+    r = run("do", "--no-kb", "Найди ProjectTools")
+    assert r.returncode == 0 and "agent.py" in r.stdout

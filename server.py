@@ -146,10 +146,10 @@ def build_engine(checkpoint: str | None):
     if ck is None:
         print("[server] чекпоинт модели не найден — режим базы знаний")
     try:
-        return AuraChat(checkpoint=ck, tokenizer_path=_tok_path())
+        return AuraChat(checkpoint=ck, tokenizer_path=_tok_path(), readonly_tools=True)
     except Exception as e:  # noqa: BLE001
         print(f"[server] ошибка загрузки модели: {e}")
-        return AuraChat(checkpoint=None, tokenizer_path=_tok_path())
+        return AuraChat(checkpoint=None, tokenizer_path=_tok_path(), readonly_tools=True)
 
 
 def main() -> None:

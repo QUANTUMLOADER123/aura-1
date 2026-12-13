@@ -55,8 +55,14 @@ class ToolResult:
 class ProjectTools:
     """Инструменты над репозиторием: файлы, поиск, тесты, git, команды."""
 
-    def __init__(self, root: str | Path | None = None) -> None:
+    def __init__(self, root: str | Path | None = None, readonly: bool = False) -> None:
+        """readonly=True — запрещает запись файлов и запуск команд.
+
+        Веб-интерфейс работает в readonly: браузер не должен уметь
+        править файлы или запускать процессы на машине пользователя.
+        """
         self.root = Path(root).resolve() if root else ROOT
+        self.readonly = readonly
 
     # ------------------------------------------------------------- границы
     def _resolve(self, path: str) -> Path | None:
@@ -94,6 +100,9 @@ class ProjectTools:
                           f"```\n{body}{more}\n```", (time.perf_counter() - t0) * 1000)
 
     def write_file(self, path: str, content: str) -> ToolResult:
+        if self.readonly:
+            return ToolResult(False, "Запись файла",
+                              "В этом режиме запись запрещена (только чтение).")
         p = self._resolve(path)
         if p is None:
             return ToolResult(False, "Запись файла", f"`{path}` вне корня проекта.")
@@ -174,6 +183,9 @@ class ProjectTools:
     # ------------------------------------------------------------- команды
     def run(self, command: str, timeout: float = 120.0) -> ToolResult:
         """Запускает безопасную команду разработки в корне проекта."""
+        if self.readonly:
+            return ToolResult(False, "Запуск команды",
+                              "В этом режиме запуск команд запрещён (только чтение).")
         t0 = time.perf_counter()
         lowered = command.lower()
         for bad in FORBIDDEN_PATTERNS:
