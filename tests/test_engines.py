@@ -393,3 +393,20 @@ def test_agent_write_via_chat(tmp_path):
     assert "```diff" in r.body
     ro = ProjectTools(tmp_path, readonly=True)
     assert not ro.try_handle("Создай файл x.txt с содержимым: hi").ok
+
+
+def test_agent_project_facts(tmp_path):
+    """Вопросы о проекте отвечаются фактами из файлов, а не догадками."""
+    from aura.agent import ProjectTools
+    (tmp_path / "pyproject.toml").write_text('[project]\nrequires-python = ">=3.11"\n', encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_x.py").write_text(
+        "def test_a():\n    pass\n\ndef test_b():\n    pass\n", encoding="utf-8")
+    t = ProjectTools(tmp_path)
+    r = t.try_handle("Сколько тестов в проекте?")
+    assert r.ok and "2" in r.title
+    r = t.try_handle("Какая версия Python нужна?")
+    assert r.ok and ">=3.11" in r.body
+    (tmp_path / "src.py").write_text("def run_python(code):\n    pass\n", encoding="utf-8")
+    r = t.try_handle("Где в проекте обрабатывается исполнение кода?")
+    assert r.ok and "src.py" in r.body

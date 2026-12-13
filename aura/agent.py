@@ -296,6 +296,51 @@ class ProjectTools:
                 body = mb.group(1)
             return self.write_file(path, body if body.endswith("\n") else body + "\n")
 
+        # «сколько тестов в проекте» — реальный подсчёт по файлам
+        if re.search(r"(сколько\s+тестов|число\s+тестов|count.*test)", low):
+            total = 0
+            for fp in self.root.glob("tests/test_*.py"):
+                try:
+                    total += sum(1 for ln in fp.read_text(encoding="utf-8", errors="replace")
+                                 .splitlines() if ln.lstrip().startswith("def test_"))
+                except OSError:
+                    continue
+            return ToolResult(True, f"Тестов в проекте: {total}",
+                              "Посчитано по `def test_*` в `tests/test_*.py`. "
+                              "Запуск: `python -m pytest tests/ -q`.")
+
+        # «какая версия Python нужна» — из конфигурации проекта
+        if re.search(r"(версия\s+python|python\s+версия|requires-python|какой\s+python)", low):
+            for cfg in ("pyproject.toml", "setup.py", "requirements.txt", "runtime.txt"):
+                p_cfg = self.root / cfg
+                if not p_cfg.exists():
+                    continue
+                text = p_cfg.read_text(encoding="utf-8", errors="replace")
+                m = re.search(r"requires-python\s*=\s*[\"']([^\"']+)", text)
+                if m:
+                    return ToolResult(True, "Версия Python (pyproject.toml)",
+                                      f"`requires-python = {m.group(1)}`")
+                m = re.search(r"python_requires\s*=\s*[\"']([^\"']+)", text)
+                if m:
+                    return ToolResult(True, "Версия Python (setup.py)",
+                                      f"`python_requires = {m.group(1)}`")
+            import sys as _sys
+            return ToolResult(True, "Версия Python",
+                              f"В конфигурации не зафиксирована. Текущая: "
+                              f"{_sys.version.split()[0]}.")
+
+        # «где в проекте обрабатывается X» — ищем по ключевым словам
+        m = re.search(r"где\s+(?:в\s+проекте\s+)?(?:обрабатывается|реализован\w*|находится|лежит|"
+                      r"определ[её]н\w*)\s+(.+)$", low)
+        if m:
+            kw = m.group(1).strip(" ?.!")
+            syn = {"исполнение кода": "run_python", "песочница": "run_python",
+                   "поиск по коду": "def search", "тесты": "def run_tests",
+                   "чат": "def answer", "токенизатор": "BPETokenizer",
+                   "база знаний": "KnowledgeBase"}
+            query = syn.get(kw, kw)
+            return self.search(query, max_hits=15)
+
         # «запусти тесты»
         if re.search(r"(запусти|прогони|проверь)\s+(все\s+)?тест", low) or low in ("тесты", "pytest"):
             return self.run_tests()
