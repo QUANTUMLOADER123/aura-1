@@ -511,3 +511,22 @@ def test_knowledge_core_architecture_topics():
         out = knowledge_core.answer(q)
         assert out and needle.lower() in out.lower(), f"нет '{needle}' в ответе на {q}"
     assert len(knowledge_core.topics()) >= 28
+
+
+def test_knowledge_core_data_ml_topics():
+    """ML/данные/алгоритмы отвечаются точно."""
+    from aura import knowledge_core
+    cases = {
+        "Что такое переобучение?": "валидац",
+        "Что такое precision и recall?": "TP",
+        "Как работают эмбеддинги?": "косинус",
+        "Как устроен трансформер?": "attention",
+        "Что такое токенизация?": "BPE",
+        "Как работает хеш-таблица?": "коллиз",
+        "Что такое динамическое программирование?": "подзадач",
+        "Когда жадный алгоритм не работает?": "рюкзак",
+    }
+    for q, needle in cases.items():
+        out = knowledge_core.answer(q)
+        assert out and needle.lower() in out.lower(), f"нет '{needle}' в ответе на {q}"
+    assert len(knowledge_core.topics()) >= 37
