@@ -201,8 +201,10 @@ class ProjectTools:
     def run(self, command: str, timeout: float = 120.0) -> ToolResult:
         """Запускает безопасную команду разработки в корне проекта."""
         if self.readonly:
-            return ToolResult(False, "Запуск команды",
-                              "В этом режиме запуск команд запрещён (только чтение).")
+            if not _is_readonly_safe(command):
+                return ToolResult(False, "Запуск команды",
+                                  "В этом режиме разрешено только чтение: "
+                                  "файлы, поиск и git status/log/diff.")
         t0 = time.perf_counter()
         lowered = command.lower()
         for bad in FORBIDDEN_PATTERNS:
@@ -321,6 +323,16 @@ class ProjectTools:
             return self.run(m.group(1))
 
         return None
+
+
+def _is_readonly_safe(command: str) -> bool:
+    """Безопасные для веба команды: только чтение состояния."""
+    parts = command.strip().split()
+    if not parts:
+        return False
+    if parts[0] == "git" and len(parts) > 1 and parts[1] in {"status", "log", "diff", "show", "branch"}:
+        return True
+    return parts[0] in {"ls", "cat", "head", "tail", "wc", "du", "df", "which", "tree"}
 
 
 def _human(size: int) -> str:

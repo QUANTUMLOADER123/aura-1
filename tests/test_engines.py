@@ -355,12 +355,14 @@ def test_agent_case_insensitive_paths(tmp_path):
 
 
 def test_agent_readonly_mode():
-    """Веб-режим: чтение можно, запись и команды — нет."""
+    """Веб-режим: чтение и безопасный git — можно; запись, тесты, процессы — нет."""
     from aura.agent import ProjectTools
     t = ProjectTools(readonly=True)
     assert t.read_file("README.md").ok
-    assert not t.write_file("x.txt", "data").ok
-    assert not t.run("ls").ok
+    assert t.run("git status --short").ok          # чтение состояния разрешено
+    assert not t.write_file("x.txt", "data").ok    # запись запрещена
+    assert not t.run("python -m pytest tests/ -q").ok  # запуск тестов запрещён
+    assert not t.run("ls > /tmp/x").ok             # редирект запрещён всегда
 
 
 def test_agent_blocks_code_injection():
