@@ -558,3 +558,21 @@ def test_agent_find_duplicates(tmp_path):
     t = ProjectTools(tmp_path)
     r = t.try_handle("Найди дубликаты кода")
     assert r.ok and "≡" in r.body
+
+
+def test_knowledge_core_web_topics():
+    """Веб/фронтенд отвечаются точно."""
+    from aura import knowledge_core
+    cases = {
+        "Как работает CORS?": "origin",
+        "Что такое CSP?": "Content-Security-Policy",
+        "Что такое Core Web Vitals?": "LCP",
+        "Как работает React?": "state",
+        "Как работает flexbox?": "flex",
+        "Что такое доступность a11y?": "WCAG",
+        "Зачем нужен бандлер?": "tree-shaking",
+    }
+    for q, needle in cases.items():
+        out = knowledge_core.answer(q)
+        assert out and needle.lower() in out.lower(), f"нет '{needle}' в ответе на {q}"
+    assert len(knowledge_core.topics()) >= 44

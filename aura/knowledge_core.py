@@ -1151,6 +1151,214 @@ def knapsack(items, cap):
 
 **Приближённые:** для метрической TSP 2-approx (MST + обход), для покрытия множеств
 ln(n)-approx — жадность с доказанной границей, а не наугад."""),
+    # ─────────────────────────────────────────── веб и фронтенд
+    (re.compile(r"\bcors\b|preflight|cross.?origin|same.?origin|политик\w* (браузер|origin)", re.I),
+     "CORS и Same-Origin",
+     """**Same-Origin Policy** — главная защита браузера: страница с `https://app.com` не может
+читать ответы с `https://api.com` (разные **origin** = protocol + host + port).
+
+**Origin vs site:** `https://a.example.com` и `https://b.example.com` — разные origin,
+но один site (eTLD+1), поэтому cookies общие, а fetch — нет.
+
+**CORS** — механизм, которым сервер **разрешает** чужие origin:
+```
+Access-Control-Allow-Origin: https://app.com      (или * — но не с credentials)
+Access-Control-Allow-Methods: GET, POST, PUT
+Access-Control-Allow-Headers: Content-Type, Authorization
+Access-Control-Allow-Credentials: true
+Access-Control-Max-Age: 86400                     кэш preflight
+```
+
+**Preflight** (OPTIONS) отправляется, когда запрос «не простой»: не GET/POST/HEAD,
+кастомные заголовки (`Authorization`), `Content-Type` ≠ form/text/plain.
+Простой POST формы — без preflight.
+
+**Главные ловушки:**
+- `Allow-Origin: *` **нельзя** вместе с `Allow-Credentials: true` — спецификация запрещает;
+  для кук нужно отражать конкретный origin из белого списка.
+- CORS — это **не** авторизация: сервер всё равно обязан проверять пользователя.
+- Ошибка CORS в консоли = ответ либо не содержит заголовков, либо preflight упал (500 на OPTIONS).
+- Прокси на своём домене (`/api/*` → backend) убирает проблему полностью — так и делает мой сервер."""),
+
+    (re.compile(r"\bcsp\b|content.?security.?policy|заголовк\w* безопасност|x.?frame|hsts|безопасност\w* заголовк", re.I),
+     "Заголовки безопасности",
+     """**Заголовки, которые защищают** (проверяй на securityheaders.com):
+
+```
+Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-abc';
+    style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; object-src 'none';
+Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY            (или CSP frame-ancestors — предпочтительнее)
+Referrer-Policy: strict-origin-when-cross-origin
+Permissions-Policy: camera=(), microphone=(), geolocation=()
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: same-origin
+```
+
+**CSP** — главный: запрещает inline-скрипты и сторонние источники, из-за чего XSS
+становится бесполезным. Внедряй в два шага: сначала `Content-Security-Policy-Report-Only`
++ сбор нарушений, потом включаешь блокировку.
+
+**Ловушки CSP:**
+- `'unsafe-inline'` в script-src = CSP почти бесполезен; используй nonce/hash.
+- `default-src 'self'` ломает CDN и аналитику — перечисляй источники явно.
+- `frame-ancestors` не работает в `<meta>` — только заголовком.
+
+**HSTS**: браузер запомнит, что сайт только по HTTPS. `preload` — заявка в список браузеров,
+откатиться сложно. Сначала убедись, что все поддомены на HTTPS.
+
+**Cookie:** `Secure` (только HTTPS), `HttpOnly` (недоступна JS), `SameSite=Lax` (по умолчанию)."""),
+
+    (re.compile(r"core web vitals|\blcp\b|\bcls\b|\binp\b|\bfcp\b|метрик\w* (производительност|web)|скорост\w* (сайт|страниц)", re.I),
+     "Core Web Vitals",
+     """**Core Web Vitals** — метрики воспринимаемой скорости и стабильности:
+
+| Метрика | Что меряет | Хорошо | Плохо |
+|---|---|---|---|
+| **LCP** | когда отрисован главный контент | < 2.5 с | > 4 с |
+| **INP** | отклик на взаимодействие (заменил FID в 2024) | < 200 мс | > 500 мс |
+| **CLS** | сдвиги макета | < 0.1 | > 0.25 |
+
+Плюс вспомогательные: TTFB (< 0.8 с), FCP (< 1.8 с), TBT.
+
+**LCP — что делать:** предзагрузить главное изображение (`<link rel="preload">`,
+`fetchpriority="high"`), не ленивая загрузка (`loading="lazy"`) для LCP-элемента,
+сервер отдаёт HTML быстро (кэш/CDN), шрифты `font-display: swap`.
+
+**CLS — что делать:** всегда `width`/`height` у `<img>` и `<video>`, `aspect-ratio` для
+контейнеров, резерв места под баннеры/шрифты (`size-adjust`), не вставляй контент над
+уже видимым.
+
+**INP — что делать:** разбей длинные задачи (`setTimeout`/`scheduler.yield`), меньше JS в
+главной нити, `content-visibility: auto`, тяжелую работу — в Web Worker.
+
+**Как измерять:** поле — `web-vitals` библиотека + RUM (`onLCP`, `onCLS`, `onINP`);
+лаборатория — Lighthouse (синтетика, не заменяет реальные устройства).
+**Замеряй на 4G и среднем телефоне**, не на своём ноутбуке."""),
+
+    (re.compile(r"\breact\b|useeffect|usestate|ререндер|hooks|виртуальн\w* dom|\bvdom\b|react\w* жизн", re.I),
+     "React: как работает",
+     """**React** — UI как функция от состояния: `UI = f(state)`. При изменении состояния
+строится новое дерево описания (VDOM), сравнивается со старым (reconciliation), в DOM
+применяются минимальные изменения.
+
+**Ключевое — идентичность элементов:** `key` в списках задаёт идентичность. Индекс как
+key ломает состояние при перестановке/удалении.
+
+**Хуки — правила:**
+- только на верхнем уровне компонента (не в условиях/циклах) — порядок вызовов фиксирован;
+- `useEffect` без массива — после **каждого** рендера; `[]` — один раз (mount);
+  `[a, b]` — при изменении a или b;
+- **cleanup** в `useEffect` — отписки, таймеры, отмена fetch:
+```jsx
+useEffect(() => {
+  const ctrl = new AbortController();
+  fetch(url, { signal: ctrl.signal }).then(...)
+  return () => ctrl.abort();     // отписка при размонтировании
+}, [url]);
+```
+
+**Где ререндеры дороги:**
+- нет `React.memo` для тяжёлых дочерних;
+- новые объекты/функции в пропсах каждый рендер (`useMemo`/`useCallback`, но **не вслепую**);
+- контекст с часто меняющимся значением перерисовывает всех потребителей — дроби контекст;
+- список без стабильных `key`.
+
+**Инструменты:** React DevTools Profiler (кто отрендерился и почему), `why-did-you-render`.
+**Сначала измерь** — большинство «оптимизаций» React без профиля делают код хуже."""),
+
+    (re.compile(r"css\w* (специфич|каскад|flex|grid)|\bflexbox\b|\bgrid\b.*css|каскад\w* css|position\w* css|селектор\w* css", re.I),
+     "CSS: каскад, Flexbox, Grid",
+     """**Специфичность** (кто победит при равном порядке):
+```
+инлайн style > #id > .class, [attr], :pseudo-class > tag, ::pseudo-element
+(000) → (100) → (10) → (1)          считай как разряды
+```
+`!important` перебивает всё (и это плохой признак — почти всегда можно без него).
+
+**Порядок:** при равной специфичности побеждает **позже объявленный**. Поэтому порядок
+импорта CSS имеет значение.
+
+**Flexbox — одномерный** (строка ИЛИ колонка):
+```css
+.row { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.child { flex: 1 1 200px; }     /* grow shrink basis */
+```
+- `justify-content` — по главной оси, `align-items` — по поперечной;
+- `flex: 1` = `1 1 0%` — растягивается и сжимается;
+- `min-width: 0` на flex-элементе — лечит «текст не обрезается».
+
+**Grid — двумерный**:
+```css
+.layout {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+```
+- `auto-fit` + `minmax` — адаптивная сетка без медиазапросов;
+- `grid-template-areas` — читаемая раскладка страницы.
+
+**Когда что:** компонент/строка — flex; страница/плитки — grid. Вложенность нормальна.
+
+**Современное вместо хаков:** `gap` вместо margin-костылей, `aspect-ratio`,
+`clamp(1rem, 2.5vw, 2rem)` для типографики, `:has()` для родительских селекторов,
+`container queries` для компонентной адаптивности."""),
+
+    (re.compile(r"a11y|доступност\w*|aria|скрин.?ридер|контрастност\w*|wcag", re.I),
+     "Доступность (a11y)",
+     """**Доступность** — чтобы интерфейсом можно было пользоваться без мыши и без зрения.
+
+**Четыре принципа WCAG (POUR):** воспринимаемость, управляемость, понятность, надёжность.
+Уровень AA — практический стандарт (4.5:1 контраст обычного текста, 3:1 крупного).
+
+**Минимум, который даёт 80% результата:**
+1. **Семантика**: `<button>`, `<nav>`, `<main>`, `<label for>`, `<h1..h6>` по порядку —
+   скринридер и клавиатура работают сами.
+2. **Клавиатура**: всё интерактивное достижимо Tab, порядок логичный, видимый фокус
+   (`:focus-visible`, не `outline: none` без замены).
+3. **Alt**: `alt="описание"` для смысловых картинок, `alt=""` для декоративных.
+4. **Контраст**: 4.5:1 для текста, 3:1 для крупного (>24px) и границ контролов.
+5. **Формы**: `<label>`, `aria-describedby` для подсказок, `aria-invalid` для ошибок.
+6. **Не полагайся только на цвет**: ошибка не только красная, но и текстом/иконкой.
+
+**ARIA — только когда семантики нет:** `aria-label` для иконочных кнопок,
+`aria-expanded` для раскрывашек, `role="dialog"` + фокус-ловушка и возврат фокуса.
+
+**Плохие практики:** `<div onclick>` вместо `<button>`, `tabindex` > 0, `role="button"`
+на div без обработки Enter/Space, авто-плей видео со звуком.
+
+**Проверка:** Tab-навигация глазами, `axe DevTools`, Lighthouse Accessibility,
+скринридер (NVDA/VoiceOver) — 10 минут реального использования находятся баги."""),
+
+    (re.compile(r"\bbundler|webpack|vite|tree.?shak|code.?split|ленив\w* загрузк|сборк\w* фронтенд", re.I),
+     "Сборка фронтенда",
+     """**Бандлер** превращает модули в файлы для браузера. Главные вещи, которые он делает:
+трансформация (TS/JSX), объединение, минификация, tree-shaking, code-splitting, хеши.
+
+**Vite (современный дефолт):** dev — нативные ES-модули (мгновенный старт, без бандла),
+build — Rollup. Горячая замена (HMR) за миллисекунды.
+**Webpack:** гибкость и плагины, но медленнее старт; всё ещё жив в legacy-проектах.
+
+**Tree-shaking** — выброс неиспользуемого кода. Работает только с ESM и без побочных
+эффектов: `import { debounce } from "lodash-es"` (не `import _ from "lodash"`),
+`sideEffects: false` в package.json библиотеки.
+
+**Code splitting** — режем бандл:
+```js
+const Chart = lazy(() => import("./Chart"));         // React.lazy
+import("./heavy").then(m => m.run())                  // динамический import
+```
+
+**Размер:** смотри `vite build --report` / `source-map-explorer`. Правило: главный
+бандл < 200 КБ gzip, остальное — лениво. Дубли зависимостей — частая причина «почему 2 МБ».
+
+**Кэширование:** `[name].[contenthash].js` + `Cache-Control: immutable` на год;
+`index.html` — `no-cache` (он ссылается на хеши).
+
+**Полифиллы:** `@vitejs/plugin-legacy` или `browserslist` — не транспилируй то, что
+поддерживают целевые браузеры."""),
 ]
 
 
