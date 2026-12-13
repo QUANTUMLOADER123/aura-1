@@ -638,7 +638,10 @@ class ProjectTools:
             return self.dependencies()
 
         # «сколько тестов в проекте» — реальный подсчёт по файлам
-        if re.search(r"(сколько\s+тестов|число\s+тестов|count.*test)", low):
+        # «сколько тестов писать» — это теория, не подсчёт по проекту
+        if re.search(r"сколько\s+тестов\s+(писать|нужно|надо|делать|считать)", low):
+            return None
+        if re.search(r"(сколько\s+тестов\s+в\s+проект|число\s+тестов|count.*test)", low):
             total = 0
             for fp in self.root.glob("tests/test_*.py"):
                 try:
