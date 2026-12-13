@@ -604,3 +604,42 @@ def test_knowledge_precedence_over_action():
     assert "пайплайн" in theory.lower() or "CI" in theory[:100]
     action = c.answer("Сделай CI для проекта", use_kb=True)
     assert "```" in action  # генератор вернул конфиг
+
+
+def test_no_regressions_after_knowledge_expansion():
+    """Страж: знания не сломали базовые умения."""
+    from aura.chat import AuraChat
+    c = AuraChat(checkpoint=None, tokenizer_path="checkpoints/tokenizer_v2.json")
+    checks = [
+        ("Привет!", ["привет", "aura"]),
+        ("Сколько будет 156 * 23?", ["3588"]),
+        ("Напиши функцию проверки простого числа", ["is_prime"]),
+        ("Запусти код: print(sum(range(1, 101)))", ["5050"]),
+        ("Покажи структуру проекта", ["aura/"]),
+        ("Что изменилось?", ["git status"]),
+        ("Что такое SOLID?", ["solid"]),
+        ("Какие линтеры для JS?", ["eslint"]),
+    ]
+    for q, needles in checks:
+        a = c.answer(q, use_kb=True).lower()
+        assert any(n in a for n in needles), f"регрессия: {q} → {a[:80]}"
+
+
+def test_knowledge_core_network_topics():
+    """Сеть/протоколы/масштаб отвечаются точно."""
+    from aura import knowledge_core
+    cases = {
+        "Как работает CDN?": "cache-control",
+        "Как работает балансировщик?": "round-robin",
+        "Что такое monorepo?": "workspaces",
+        "Как защитить API от брутфорса?": "MFA",
+        "Что такое партиционирование?": "партици",
+        "Что такое WebSocket?": "SSE",
+        "Что такое gRPC?": "protobuf",
+        "Как работает OAuth2?": "PKCE",
+        "Что такое GraphQL?": "N+1",
+    }
+    for q, needle in cases.items():
+        out = knowledge_core.answer(q)
+        assert out and needle.lower() in out.lower(), f"нет '{needle}' в ответе на {q}"
+    assert len(knowledge_core.topics()) >= 61
