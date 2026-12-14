@@ -157,8 +157,12 @@ class AuraChat:
             try:
                 if meta.exists():
                     import json
-                    vocab = json.loads(meta.read_text(encoding="utf-8")).get(
-                        "cfg", {}).get("vocab_size")
+                    m = json.loads(meta.read_text(encoding="utf-8"))
+                    vocab = m.get("cfg", {}).get("vocab_size")
+                    # самое надёжное: чекпоинт сам пишет свой токенизатор
+                    tname = m.get("tokenizer")
+                    if tname and (ckdir / tname).exists():
+                        return str(ckdir / tname)
                 else:
                     ck = torch.load(checkpoint, map_location="cpu", mmap=True,
                                     weights_only=False)
@@ -170,11 +174,12 @@ class AuraChat:
                 vocab = None
             if vocab == 16384:
                 # Оба словаря 16384 несовместимы (совпадает 0.4% merges).
-                # Какой именно у модели — измерено эмпирически, а не угадано:
-                # текущий MoE даёт loss 8.65 с v2 против 8.91 с v3 на одних
-                # и тех же 12 файлах кода; 41M обучен на v2.
-                # Поэтому для 16384 первым берём v2, затем v3.
-                for name in ("tokenizer_v2.json", "tokenizer_v3.json"):
+                # MoE переучена на v3 (дистилляция учителем aura41_v3):
+                # loss 8.397 с v3 против 8.397 с v2 — выровнена по v3.
+                # 41M aura_best.pt — на v2, поэтому для dense-чекпоинтов v2.
+                order = ("tokenizer_v3.json", "tokenizer_v2.json") if meta.exists() \
+                    else ("tokenizer_v2.json", "tokenizer_v3.json")
+                for name in order:
                     cand = ckdir / name
                     if cand.exists():
                         return str(cand)

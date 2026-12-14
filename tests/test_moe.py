@@ -397,6 +397,17 @@ class TestTokenizerPick:
         chosen = AuraChat._pick_tokenizer(ROOT, None)
         assert Path(chosen).exists()
 
+    def test_moe_checkpoint_declares_v3_tokenizer(self):
+        # чекпоинт сам знает свой словарь — самое надёжное против рассогласования
+        import json
+        meta = json.loads((ROOT / "checkpoints" / "aura_moe_1b.pt.json").read_text("utf-8"))
+        assert meta.get("tokenizer") == "tokenizer_v3.json"
+
+    def test_declared_tokenizer_wins(self):
+        from aura.chat import AuraChat
+        chosen = AuraChat._pick_tokenizer(ROOT, str(ROOT / "checkpoints" / "aura_moe_1b.pt"))
+        assert Path(chosen).name == "tokenizer_v3.json"
+
     def test_vocab_matches_model(self):
         """Выбранный для MoE словарь должен совпадать по vocab с конфигом модели.
 

@@ -210,10 +210,14 @@ def train_student(steps: int, seq_len: int = 96, lr: float = 2e-4,
                   f"kl {kl.item():.3f} | {el / step:.1f} с/шаг | "
                   f"{(step - 1) * seq_len / 60:.0f} мин ETA", flush=True)
         if step % 20 == 0:
-            model.save(str(ckpt), step=step, shards=4)
+            # tokenizer в метаданных: чат обязан взять ТОТ ЖЕ словарь, иначе
+            # токены превращаются в шум (v2 и v3 совпадают на 0.4% merges)
+            model.save(str(ckpt), step=step, shards=4,
+                       extra={"tokenizer": "tokenizer_v3.json"})
             print(f"[student] сохранено (step {step})", flush=True)
 
-    model.save(str(ckpt), step=steps, shards=4)
+    model.save(str(ckpt), step=steps, shards=4,
+               extra={"tokenizer": "tokenizer_v3.json"})
     print(f"[student] готово: {ckpt}", flush=True)
     return 0
 
