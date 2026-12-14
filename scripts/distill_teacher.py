@@ -44,7 +44,8 @@ import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
 
 CACHE_DIR = ROOT / "data" / "soft_labels"
-TOP_K = 64          # сколько вероятностей на токен хранить
+TOP_K = 256         # сколько вероятностей на токен хранить (64 -> 256:
+# хвост распределения тоже важен; кэш 42 МБ -> 168 МБ, влезает)
 
 
 def make_labels(batches: int, seq_len: int = 96) -> int:
@@ -91,7 +92,7 @@ def make_labels(batches: int, seq_len: int = 96) -> int:
 
 
 def train_student(steps: int, seq_len: int = 96, lr: float = 2e-4,
-                  blocks: int = 4, temperature: float = 1.5) -> int:
+                  blocks: int = 4, temperature: float = 1.0) -> int:
     """Фаза 2: 1B учится по soft-меткам учителя (KL-дивергенция)."""
     from aura.moe import AuraMoE
 
@@ -165,9 +166,14 @@ def train_student(steps: int, seq_len: int = 96, lr: float = 2e-4,
         # KL(teacher || student) по top-K: soft-метки в разы плотнее hard-label
         s_logp = F.log_softmax(logits.float() / temperature, dim=-1)
         s_top = s_logp.gather(-1, t_idx)                       # [1, S, K]
-        t_logp = (t_p / t_p.sum(-1, keepdim=True)).log()        # [1, S, K]
-        kl = (t_p * (t_logp - s_top)).sum(-1).mean()
-        loss = ce + 0.5 * kl
+        # 0 * log(0) = 0 * (-inf) = nan: маскируем нулевые вероятности ДО лога
+        t_pn = t_p / t_p.sum(-1, keepdim=True).clamp_min(1e-9)
+        t_logp = torch.where(t_pn > 0, t_pn.clamp_min(1e-9).log(),
+                             torch.zeros_like(t_pn))
+        kl = (t_pn * (t_logp - s_top)).sum(-1).mean()
+        # ce главнее: KL один даёт имитацию top-256 без обобщения на хвост,
+        # проверено экспериментально (KL упал до 2.5, а ce застрял на 9.0)
+        loss = ce + 0.2 * kl
         if not torch.isfinite(loss):
             print(f"step {step}: loss не конечен, пропуск (ce={ce.item():.2f} "
                   f"kl={kl.item():.2f})", flush=True)

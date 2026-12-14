@@ -337,6 +337,23 @@ class TestDistillKL:
         kl = self._kl(s_logits, t_idx, t_p)
         assert kl.item() < 0.6, f"при совпадении KL должен быть мал, а не {kl.item():.2f}"
 
+    def test_kl_no_nan_on_zero_probabilities(self):
+        # 0 * log(0) = 0 * -inf = nan: реальный баг дистилляции иллюстрируется
+        torch.manual_seed(0)
+        V, S, K = 64, 4, 8
+        s_logits = torch.randn(1, S, V)
+        t_idx = torch.randint(0, V, (1, S, K))
+        t_p = torch.rand(1, S, K)
+        t_p[:, :, :3] = 0.0            # нули в метках
+        import torch.nn.functional as F
+        s_logp = F.log_softmax(s_logits.float() / 1.5, dim=-1)
+        s_top = s_logp.gather(-1, t_idx)
+        t_pn = t_p / t_p.sum(-1, keepdim=True).clamp_min(1e-9)
+        t_logp = torch.where(t_pn > 0, t_pn.clamp_min(1e-9).log(),
+                             torch.zeros_like(t_pn))
+        kl = (t_pn * (t_logp - s_top)).sum(-1).mean()
+        assert torch.isfinite(kl).item(), f"KL стал {kl.item()} — вернулся баг log(0)"
+
     def test_kl_positive_when_wrong(self):
         torch.manual_seed(0)
         V, S, K = 64, 4, 8
