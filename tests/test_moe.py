@@ -366,3 +366,48 @@ class TestDistillKL:
         s_logits.scatter_(-1, wrong_idx, torch.zeros(1, S, K))
         kl = self._kl(s_logits, t_idx, t_p)
         assert kl.item() > 1.0, "несовпадение должно давать заметный KL"
+
+
+class TestTokenizerPick:
+    """Чат обязан брать токенизатор ПОД vocab модели.
+
+    В проекте три словаря: tokenizer.json (8192), tokenizer_v2 и tokenizer_v3
+    (оба 16384, но НЕ взаимозаменяемы: совпадает 0.4% merges). Раньше чат
+    всегда грузил tokenizer.json, и с моделями 16384 токены превращались в шум.
+    """
+
+    def test_moe_gets_16384_tokenizer(self):
+        from aura.chat import AuraChat
+        chosen = AuraChat._pick_tokenizer(ROOT, str(ROOT / "checkpoints" / "aura_moe_1b.pt"))
+        assert "tokenizer.json" != Path(chosen).name, "нельзя брать vocab 8192 для модели 16384"
+        assert "v2" in Path(chosen).name or "v3" in Path(chosen).name
+
+    def test_dense_41m_gets_16384_tokenizer(self):
+        from aura.chat import AuraChat
+        chosen = AuraChat._pick_tokenizer(ROOT, str(ROOT / "checkpoints" / "aura_best.pt"))
+        assert "tokenizer.json" != Path(chosen).name
+
+    def test_vocab_8192_model_gets_8192_tokenizer(self):
+        from aura.chat import AuraChat
+        chosen = AuraChat._pick_tokenizer(ROOT, str(ROOT / "checkpoints" / "aura_final.pt"))
+        assert Path(chosen).name == "tokenizer.json"
+
+    def test_no_checkpoint_falls_back_to_default(self):
+        from aura.chat import AuraChat
+        chosen = AuraChat._pick_tokenizer(ROOT, None)
+        assert Path(chosen).exists()
+
+    def test_vocab_matches_model(self):
+        """Выбранный для MoE словарь должен совпадать по vocab с конфигом модели.
+
+        Читаем vocab из метаданных чекпоинта, а не создаём модель: 1B весит 2 ГБ
+        и в тестах не нужна — проверяем согласованность чисел, не весов.
+        """
+        import json
+        from aura.tokenizer import BPETokenizer
+        from aura.chat import AuraChat
+        ck = ROOT / "checkpoints" / "aura_moe_1b.pt"
+        meta = json.loads(Path(str(ck) + ".json").read_text(encoding="utf-8"))
+        chosen = AuraChat._pick_tokenizer(ROOT, str(ck))
+        tok = BPETokenizer.load(chosen)
+        assert tok.vocab_size == meta["cfg"]["vocab_size"] == 16384

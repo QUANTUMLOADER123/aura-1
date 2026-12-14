@@ -119,10 +119,12 @@ class AuraChat:
                  readonly_tools: bool = False) -> None:
         self.device = torch.device(device) if device else self._auto_device()
         root = Path(__file__).resolve().parent.parent
-        self.tokenizer = BPETokenizer.load(tokenizer_path or root / "checkpoints" / "tokenizer.json")
+        self.tokenizer: BPETokenizer | None = None
         self.model: AuraLM | None = None
         if checkpoint:
             self._load_any_checkpoint(checkpoint)
+        self.tokenizer = BPETokenizer.load(
+            tokenizer_path or self._pick_tokenizer(root, checkpoint))
         self.kb: KnowledgeBase | None = None
         kb_path = kb_path or KnowledgeBase.default_path()
         if Path(kb_path).exists():
@@ -138,6 +140,47 @@ class AuraChat:
         self.backend_name = None
         self.project = ProjectTools(root, readonly=readonly_tools)
         self._init_backend(root)
+
+    @staticmethod
+    def _pick_tokenizer(root: Path, checkpoint: str | None) -> str:
+        """Подбирает токенизатор ПОД vocab модели.
+
+        В проекте три словаря (8192/16384/16384) и они НЕ взаимозаменяемы:
+        совпадает 0.4% merges. Раньше чат всегда брал tokenizer.json (8192),
+        и с моделями 16384 токены превращались в шум — ответы были бы мусором.
+        """
+        ckdir = root / "checkpoints"
+        default = ckdir / "tokenizer.json"
+        if checkpoint:
+            vocab = None
+            meta = Path(str(checkpoint) + ".json")
+            try:
+                if meta.exists():
+                    import json
+                    vocab = json.loads(meta.read_text(encoding="utf-8")).get(
+                        "cfg", {}).get("vocab_size")
+                else:
+                    ck = torch.load(checkpoint, map_location="cpu", mmap=True,
+                                    weights_only=False)
+                    cfg = ck.get("cfg") if isinstance(ck, dict) else None
+                    vocab = (cfg.get("vocab_size") if isinstance(cfg, dict)
+                             else getattr(cfg, "vocab_size", None))
+                    del ck
+            except Exception:  # noqa: BLE001
+                vocab = None
+            if vocab == 16384:
+                # Оба словаря 16384 несовместимы (совпадает 0.4% merges).
+                # Какой именно у модели — измерено эмпирически, а не угадано:
+                # текущий MoE даёт loss 8.65 с v2 против 8.91 с v3 на одних
+                # и тех же 12 файлах кода; 41M обучен на v2.
+                # Поэтому для 16384 первым берём v2, затем v3.
+                for name in ("tokenizer_v2.json", "tokenizer_v3.json"):
+                    cand = ckdir / name
+                    if cand.exists():
+                        return str(cand)
+            if vocab == 8192 and default.exists():
+                return str(default)
+        return str(default)
 
     def _load_any_checkpoint(self, checkpoint: str) -> None:
         """Загружает и dense-чекпоинт, и MoE — по полю arch в файле.
