@@ -57,12 +57,18 @@ def make_labels(batches: int, seq_len: int = 96) -> int:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
     t0 = time.time()
-    teacher, _, _ = AuraLM.from_checkpoint(str(ROOT / "checkpoints" / "aura_best.pt"))
+    # Учитель на v3-словаре: aura41_v3 дообучен на processed_v3 (loss 9.3 -> 6.0).
+    # aura_best.pt — на v2-словаре, с v3-корпусом он давал бы шум (0.4% merges).
+    teacher_path = ROOT / "checkpoints" / "aura41_v3" / "aura_final.pt"
+    if not teacher_path.exists():
+        teacher_path = ROOT / "checkpoints" / "aura_best.pt"
+    teacher, _, _ = AuraLM.from_checkpoint(str(teacher_path))
     teacher.eval()
     print(f"[teacher] загружен за {time.time() - t0:.0f} с: "
           f"{teacher.num_params() / 1e6:.0f}M параметров", flush=True)
 
-    ds = TokenDataset(str(ROOT / "data" / "processed_v2"))
+    # v3-корпус: подчёркивания на месте (v2 их терял на этапе токенизации)
+    ds = TokenDataset(str(ROOT / "data" / "processed_v3"))
     print(f"[teacher] корпус: {ds.total_tokens:,} токенов", flush=True)
 
     t0 = time.time()
